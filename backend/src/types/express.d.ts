@@ -1,4 +1,8 @@
-import { IUserDocument } from '../models/user.model';
+import { User as PrismaUser, Role } from '@prisma/client';
+
+export type SafeUser = Omit<PrismaUser, 'password'> & {
+  _id: string; // Backward compatibility with legacy code accessing req.user._id
+};
 
 declare global {
   namespace Express {
@@ -17,7 +21,7 @@ declare global {
     }
 
     interface Request {
-      user?: IUserDocument;
+      user?: SafeUser;
       file?: Express.Multer.File;
       files?: Express.Multer.File[] | { [fieldname: string]: Express.Multer.File[] };
     }

@@ -9,6 +9,7 @@ export interface OrderItemDTO {
 }
 
 export interface ShippingAddressDTO {
+  fullName?: string;
   street: string;
   city: string;
   postalCode: string;

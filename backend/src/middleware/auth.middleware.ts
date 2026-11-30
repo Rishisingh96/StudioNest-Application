@@ -1,9 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { UserRole } from '../constants/roles';
-import { User } from '../models/user.model';
+import { Role } from '@prisma/client';
+import { prisma } from '../database/prisma';
 import { env } from '../config/env';
-import { ForbiddenError, UnauthorizedError } from '../utils/appError';
 
 interface DecodedToken {
   id: string;
@@ -26,14 +25,27 @@ export const protect = async (req: Request, res: Response, next: NextFunction): 
 
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET) as DecodedToken;
-    const user = await User.findById(decoded.id).select('-password');
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.id },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
 
     if (!user) {
       res.status(401).json({ message: 'Not authorized, user not found' });
       return;
     }
 
-    req.user = user;
+    req.user = {
+      ...user,
+      _id: user.id, // Backward compatibility alias
+    };
     next();
   } catch (error) {
     res.status(401).json({ message: 'Not authorized, token failed' });
@@ -41,7 +53,7 @@ export const protect = async (req: Request, res: Response, next: NextFunction): 
 };
 
 export const admin = (req: Request, res: Response, next: NextFunction): void => {
-  if (req.user && req.user.role === UserRole.ADMIN) {
+  if (req.user && req.user.role === Role.ADMIN) {
     next();
   } else {
     res.status(401).json({ message: 'Not authorized as an admin' });

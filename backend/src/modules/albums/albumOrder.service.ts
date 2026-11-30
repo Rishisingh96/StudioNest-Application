@@ -1,21 +1,74 @@
-import { AlbumOrder, IAlbumOrderDocument } from '../../models/albumOrder.model';
-import { Album } from '../../models/album.model';
+import { prisma } from '../../database/prisma';
 import { calculateSheetsAndPrice } from '../../utils/albumCalculation';
 import { NotFoundError, BadRequestError } from '../../utils/appError';
 import { CreateAlbumOrderDTO, UpdateAlbumOrderDTO } from './album.dto';
+import { OrderStatus } from '@prisma/client';
+
+export interface FormattedAlbumOrder {
+  _id: string;
+  id: string;
+  userId: string;
+  albumId: any;
+  album?: any;
+  images: string[];
+  totalImages: number;
+  sheets: number;
+  pricePerSheet: number;
+  totalPrice: number;
+  status: string;
+  user?: any;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const formatAlbumOrder = (order: any): FormattedAlbumOrder => {
+  const formattedAlbum = order.album
+    ? {
+        ...order.album,
+        _id: order.album.id,
+        pricePerSheet: Number(order.album.pricePerSheet),
+      }
+    : null;
+
+  const formattedUser = order.user
+    ? {
+        ...order.user,
+        _id: order.user.id,
+      }
+    : null;
+
+  return {
+    _id: order.id,
+    id: order.id,
+    userId: order.userId,
+    albumId: formattedAlbum || order.albumId,
+    album: formattedAlbum || undefined,
+    images: order.images || [],
+    totalImages: order.totalImages,
+    sheets: order.sheets,
+    pricePerSheet: Number(order.pricePerSheet),
+    totalPrice: Number(order.totalPrice),
+    status: order.status,
+    user: formattedUser || undefined,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+  };
+};
 
 export class AlbumOrderService {
   static async createOrder(
     dto: CreateAlbumOrderDTO,
     userId: string
-  ): Promise<IAlbumOrderDocument> {
+  ): Promise<FormattedAlbumOrder> {
     const { albumId, images } = dto;
 
     if (!albumId || !images || images.length === 0) {
       throw new BadRequestError('Album ID and images are required');
     }
 
-    const album = await Album.findById(albumId);
+    const album = await prisma.album.findUnique({
+      where: { id: albumId },
+    });
     if (!album) {
       throw new NotFoundError('Album not found');
     }
@@ -24,80 +77,123 @@ export class AlbumOrderService {
     const calculation = calculateSheetsAndPrice({
       totalImages,
       imagesPerSheet: album.imagesPerSheet,
-      pricePerSheet: album.pricePerSheet,
+      pricePerSheet: Number(album.pricePerSheet),
     });
 
-    const albumOrder = await AlbumOrder.create({
-      userId,
-      albumId,
-      images,
-      totalImages,
-      sheets: calculation.sheets,
-      pricePerSheet: calculation.pricePerSheet,
-      totalPrice: calculation.totalPrice,
+    const albumOrder = await prisma.albumOrder.create({
+      data: {
+        userId,
+        albumId,
+        images,
+        totalImages,
+        sheets: calculation.sheets,
+        pricePerSheet: calculation.pricePerSheet,
+        totalPrice: calculation.totalPrice,
+        status: OrderStatus.PENDING,
+      },
+      include: {
+        album: true,
+        user: { select: { id: true, name: true, email: true } },
+      },
     });
 
-    return (await AlbumOrder.findById(albumOrder._id).populate('albumId'))!;
+    return formatAlbumOrder(albumOrder);
   }
 
-  static async getUserOrders(userId: string): Promise<IAlbumOrderDocument[]> {
-    return AlbumOrder.find({ userId }).populate('albumId').sort({ createdAt: -1 });
+  static async getUserOrders(userId: string): Promise<FormattedAlbumOrder[]> {
+    const orders = await prisma.albumOrder.findMany({
+      where: { userId },
+      include: { album: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    return orders.map(formatAlbumOrder);
   }
 
-  static async getOrderById(orderId: string): Promise<IAlbumOrderDocument> {
-    const order = await AlbumOrder.findById(orderId).populate('albumId');
+  static async getOrderById(orderId: string): Promise<FormattedAlbumOrder> {
+    const order = await prisma.albumOrder.findUnique({
+      where: { id: orderId },
+      include: {
+        album: true,
+        user: { select: { id: true, name: true, email: true } },
+      },
+    });
     if (!order) {
       throw new NotFoundError('Album order not found');
     }
-    return order;
+    return formatAlbumOrder(order);
   }
 
   static async updateOrder(
     orderId: string,
     dto: UpdateAlbumOrderDTO
-  ): Promise<IAlbumOrderDocument> {
-    const order = await AlbumOrder.findById(orderId).populate('albumId');
-    if (!order) {
+  ): Promise<FormattedAlbumOrder> {
+    const existing = await prisma.albumOrder.findUnique({
+      where: { id: orderId },
+      include: { album: true },
+    });
+    if (!existing) {
       throw new NotFoundError('Album order not found');
     }
 
-    let updateData: any = { ...dto };
-    if (dto.images && dto.images.length !== order.totalImages) {
-      const album = order.albumId as any;
+    const updateData: any = {};
+
+    if (dto.status) {
+      const upperStatus = dto.status.toUpperCase();
+      if (Object.values(OrderStatus).includes(upperStatus as OrderStatus)) {
+        updateData.status = upperStatus as OrderStatus;
+      }
+    }
+
+    if (dto.images && dto.images.length !== existing.totalImages) {
+      const album = existing.album;
       const totalImages = dto.images.length;
       const calculation = calculateSheetsAndPrice({
         totalImages,
         imagesPerSheet: album.imagesPerSheet,
-        pricePerSheet: album.pricePerSheet,
+        pricePerSheet: Number(album.pricePerSheet),
       });
 
-      updateData = {
-        ...updateData,
-        totalImages,
-        sheets: calculation.sheets,
-        pricePerSheet: calculation.pricePerSheet,
-        totalPrice: calculation.totalPrice,
-      };
+      updateData.images = dto.images;
+      updateData.totalImages = totalImages;
+      updateData.sheets = calculation.sheets;
+      updateData.pricePerSheet = calculation.pricePerSheet;
+      updateData.totalPrice = calculation.totalPrice;
+    } else if (dto.images) {
+      updateData.images = dto.images;
     }
 
-    const updated = await AlbumOrder.findByIdAndUpdate(orderId, updateData, {
-      new: true,
-    }).populate('albumId');
+    const updated = await prisma.albumOrder.update({
+      where: { id: orderId },
+      data: updateData,
+      include: {
+        album: true,
+        user: { select: { id: true, name: true, email: true } },
+      },
+    });
 
-    return updated!;
+    return formatAlbumOrder(updated);
   }
 
   static async deleteOrder(orderId: string): Promise<void> {
-    const order = await AlbumOrder.findByIdAndDelete(orderId);
-    if (!order) {
+    const existing = await prisma.albumOrder.findUnique({
+      where: { id: orderId },
+    });
+    if (!existing) {
       throw new NotFoundError('Album order not found');
     }
+    await prisma.albumOrder.delete({
+      where: { id: orderId },
+    });
   }
 
-  static async getAllOrders(): Promise<IAlbumOrderDocument[]> {
-    return AlbumOrder.find({})
-      .populate('albumId')
-      .populate('userId', 'name email')
-      .sort({ createdAt: -1 });
+  static async getAllOrders(): Promise<FormattedAlbumOrder[]> {
+    const orders = await prisma.albumOrder.findMany({
+      include: {
+        album: true,
+        user: { select: { id: true, name: true, email: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return orders.map(formatAlbumOrder);
   }
 }

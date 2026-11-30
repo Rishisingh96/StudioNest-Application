@@ -11,13 +11,14 @@
     "seed": "tsc && node dist/scripts/seed.js",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "tsc -p tsconfig.test.json && node dist/test/backend.test.js"
   },
   "keywords": [],
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
+    "@prisma/client": "^5.22.0",
     "axios": "^1.15.2",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.9.0",
@@ -43,6 +44,7 @@
     "eslint": "^10.16.0",
     "globals": "^17.14.0",
     "nodemon": "^3.1.14",
+    "prisma": "^5.22.0",
     "ts-node": "^10.9.2",
     "typescript": "^7.0.2"
   }

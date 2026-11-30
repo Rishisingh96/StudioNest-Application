@@ -1,4 +1,4 @@
-import { Album, IAlbumDocument } from '../../models/album.model';
+import { prisma } from '../../database/prisma';
 import { calculateSheetsAndPrice } from '../../utils/albumCalculation';
 import {
   ClientAlbumDTO,
@@ -6,7 +6,20 @@ import {
   CreateAlbumDTO,
   UpdateAlbumDTO,
 } from './album.dto';
-import { NotFoundError, BadRequestError } from '../../utils/appError';
+import { NotFoundError } from '../../utils/appError';
+
+export interface FormattedAlbum {
+  _id: string;
+  id: string;
+  name: string;
+  albumType: string;
+  imagesPerSheet: number;
+  pricePerSheet: number;
+  folderId?: number | null;
+  previewImages: string[];
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 const localAlbumImageCatalog: Record<string, string[]> = {
   karizma: [
@@ -146,7 +159,7 @@ const toClientAlbum = (album: any, index: number): ClientAlbumDTO => {
   );
 
   return {
-    _id: album._id ? String(album._id) : String(folderId),
+    _id: album.id ? String(album.id) : (album._id ? String(album._id) : String(folderId)),
     albumType: album.albumType || album.type || album.name,
     name: album.name,
     imagesPerSheet: Number(album.imagesPerSheet),
@@ -156,9 +169,24 @@ const toClientAlbum = (album: any, index: number): ClientAlbumDTO => {
   };
 };
 
+const formatAlbum = (album: any): FormattedAlbum => ({
+  _id: album.id,
+  id: album.id,
+  name: album.name,
+  albumType: album.albumType,
+  imagesPerSheet: album.imagesPerSheet,
+  pricePerSheet: Number(album.pricePerSheet),
+  folderId: album.folderId,
+  previewImages: album.previewImages || [],
+  createdAt: album.createdAt,
+  updatedAt: album.updatedAt,
+});
+
 export class AlbumService {
   static async getAllAlbums(): Promise<ClientAlbumDTO[]> {
-    const dbAlbums = await Album.find().lean();
+    const dbAlbums = await prisma.album.findMany({
+      orderBy: { createdAt: 'asc' },
+    });
     const sourceAlbums = dbAlbums.length > 0 ? dbAlbums : defaultAlbumConfigs;
     return sourceAlbums.map(toClientAlbum);
   }
@@ -203,49 +231,64 @@ export class AlbumService {
     };
   }
 
-  static async createAlbum(dto: CreateAlbumDTO): Promise<IAlbumDocument> {
-    const album = new Album({
-      name: dto.name,
-      albumType: dto.albumType || dto.type || dto.name,
-      imagesPerSheet: Number(dto.imagesPerSheet),
-      pricePerSheet: Number(dto.pricePerSheet),
-      folderId: dto.folderId,
-      previewImages: dto.previewImages || dto.sampleImages || dto.images || [],
+  static async createAlbum(dto: CreateAlbumDTO): Promise<FormattedAlbum> {
+    const created = await prisma.album.create({
+      data: {
+        name: dto.name,
+        albumType: dto.albumType || dto.type || dto.name,
+        imagesPerSheet: Number(dto.imagesPerSheet),
+        pricePerSheet: Number(dto.pricePerSheet),
+        folderId: dto.folderId !== undefined ? Number(dto.folderId) : null,
+        previewImages: dto.previewImages || dto.sampleImages || dto.images || [],
+      },
     });
-    return album.save();
+    return formatAlbum(created);
   }
 
-  static async getAlbumById(id: string): Promise<IAlbumDocument> {
-    const album = await Album.findById(id);
+  static async getAlbumById(id: string): Promise<FormattedAlbum> {
+    const album = await prisma.album.findUnique({
+      where: { id },
+    });
     if (!album) {
       throw new NotFoundError('Album not found');
     }
-    return album;
+    return formatAlbum(album);
   }
 
-  static async updateAlbum(id: string, dto: UpdateAlbumDTO): Promise<IAlbumDocument> {
-    const album = await Album.findById(id);
-    if (!album) {
+  static async updateAlbum(id: string, dto: UpdateAlbumDTO): Promise<FormattedAlbum> {
+    const existing = await prisma.album.findUnique({
+      where: { id },
+    });
+    if (!existing) {
       throw new NotFoundError('Album not found');
     }
 
-    if (dto.name !== undefined) album.name = dto.name;
+    const data: any = {};
+    if (dto.name !== undefined) data.name = dto.name;
     if (dto.albumType !== undefined || dto.type !== undefined) {
-      album.albumType = dto.albumType || dto.type || album.albumType;
+      data.albumType = dto.albumType || dto.type;
     }
-    if (dto.imagesPerSheet !== undefined) album.imagesPerSheet = Number(dto.imagesPerSheet);
-    if (dto.pricePerSheet !== undefined) album.pricePerSheet = Number(dto.pricePerSheet);
-    if (dto.folderId !== undefined) album.folderId = dto.folderId;
-    if (dto.previewImages !== undefined) album.previewImages = dto.previewImages;
+    if (dto.imagesPerSheet !== undefined) data.imagesPerSheet = Number(dto.imagesPerSheet);
+    if (dto.pricePerSheet !== undefined) data.pricePerSheet = Number(dto.pricePerSheet);
+    if (dto.folderId !== undefined) data.folderId = Number(dto.folderId);
+    if (dto.previewImages !== undefined) data.previewImages = dto.previewImages;
 
-    return album.save();
+    const updated = await prisma.album.update({
+      where: { id },
+      data,
+    });
+    return formatAlbum(updated);
   }
 
   static async deleteAlbum(id: string): Promise<void> {
-    const album = await Album.findById(id);
-    if (!album) {
+    const existing = await prisma.album.findUnique({
+      where: { id },
+    });
+    if (!existing) {
       throw new NotFoundError('Album not found');
     }
-    await album.deleteOne();
+    await prisma.album.delete({
+      where: { id },
+    });
   }
 }

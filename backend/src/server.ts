@@ -1,21 +1,22 @@
 import app from './app';
-import { connectDB } from './config/db';
+import { connectPrisma, disconnectPrisma } from './database/prisma';
 import { env } from './config/env';
 
 const startServer = async (): Promise<void> => {
   try {
-    // Connect to database
-    await connectDB();
+    // Connect to PostgreSQL via Prisma
+    await connectPrisma();
 
     const server = app.listen(env.PORT, () => {
       console.log(`🚀 StudioNest Server running in ${env.NODE_ENV} mode on port ${env.PORT}`);
     });
 
     // Graceful shutdown handling
-    const shutdown = (signal: string) => {
+    const shutdown = async (signal: string) => {
       console.log(`\n${signal} received. Closing HTTP server gracefully...`);
-      server.close(() => {
+      server.close(async () => {
         console.log('HTTP server closed.');
+        await disconnectPrisma();
         process.exit(0);
       });
     };

@@ -1,23 +1,39 @@
 import fs from 'fs';
-import { Product, IProductDocument } from '../../models/product.model';
+import { Product } from '@prisma/client';
+import { Decimal } from '@prisma/client/runtime/library';
+import { prisma } from '../../database/prisma';
 import { CreateProductDTO, UpdateProductDTO } from './product.dto';
 import { NotFoundError } from '../../utils/appError';
 import cloudinary from '../../config/cloudinary';
 
+export type ProductWithIdAlias = Product & { _id: string };
+
 export class ProductService {
-  static async getAll(): Promise<IProductDocument[]> {
-    return Product.find({});
+  private static formatProduct(p: Product): ProductWithIdAlias {
+    return {
+      ...p,
+      _id: p.id, // Backward compatibility alias for frontend
+    };
   }
 
-  static async getById(id: string): Promise<IProductDocument> {
-    const product = await Product.findById(id);
+  static async getAll(): Promise<ProductWithIdAlias[]> {
+    const products = await prisma.product.findMany({
+      orderBy: { createdAt: 'desc' },
+    });
+    return products.map(this.formatProduct);
+  }
+
+  static async getById(id: string): Promise<ProductWithIdAlias> {
+    const product = await prisma.product.findUnique({
+      where: { id },
+    });
     if (!product) {
       throw new NotFoundError('Product not found');
     }
-    return product;
+    return this.formatProduct(product);
   }
 
-  static async create(dto: CreateProductDTO, filePath?: string): Promise<IProductDocument> {
+  static async create(dto: CreateProductDTO, filePath?: string): Promise<ProductWithIdAlias> {
     let imageUrl = dto.imageUrl || '';
 
     if (filePath) {
@@ -31,37 +47,41 @@ export class ProductService {
       }
     }
 
-    const product = new Product({
-      name: dto.name,
-      description: dto.description,
-      price: Number(dto.price),
-      category: dto.category,
-      stock: Number(dto.stock),
-      imageUrl,
+    const priceDecimal = new Decimal(Number(dto.price || 0).toFixed(2));
+    const stockInt = Number(dto.stock || 0);
+
+    const product = await prisma.product.create({
+      data: {
+        name: dto.name,
+        description: dto.description,
+        price: priceDecimal,
+        category: dto.category,
+        stock: stockInt,
+        imageUrl,
+      },
     });
 
-    return product.save();
+    return this.formatProduct(product);
   }
 
-  static async update(id: string, dto: UpdateProductDTO, filePath?: string): Promise<IProductDocument> {
-    const product = await Product.findById(id);
-    if (!product) {
+  static async update(
+    id: string,
+    dto: UpdateProductDTO,
+    filePath?: string
+  ): Promise<ProductWithIdAlias> {
+    const existing = await prisma.product.findUnique({ where: { id } });
+    if (!existing) {
       if (filePath) {
         await fs.promises.unlink(filePath).catch(() => {});
       }
       throw new NotFoundError('Product not found');
     }
 
-    if (dto.name !== undefined) product.name = dto.name;
-    if (dto.description !== undefined) product.description = dto.description;
-    if (dto.price !== undefined) product.price = Number(dto.price);
-    if (dto.category !== undefined) product.category = dto.category;
-    if (dto.stock !== undefined) product.stock = Number(dto.stock);
-
+    let imageUrl = existing.imageUrl;
     if (filePath) {
       try {
         const result = await cloudinary.uploader.upload(filePath);
-        product.imageUrl = result.secure_url;
+        imageUrl = result.secure_url;
       } finally {
         await fs.promises.unlink(filePath).catch((err) =>
           console.warn(`Failed to clean up temporary file: ${filePath}`, err)
@@ -69,14 +89,27 @@ export class ProductService {
       }
     }
 
-    return product.save();
+    const updateData: Partial<Product> = {};
+    if (dto.name !== undefined) updateData.name = dto.name;
+    if (dto.description !== undefined) updateData.description = dto.description;
+    if (dto.price !== undefined) updateData.price = new Decimal(Number(dto.price).toFixed(2));
+    if (dto.category !== undefined) updateData.category = dto.category;
+    if (dto.stock !== undefined) updateData.stock = Number(dto.stock);
+    if (filePath) updateData.imageUrl = imageUrl;
+
+    const updated = await prisma.product.update({
+      where: { id },
+      data: updateData,
+    });
+
+    return this.formatProduct(updated);
   }
 
   static async delete(id: string): Promise<void> {
-    const product = await Product.findById(id);
-    if (!product) {
+    const existing = await prisma.product.findUnique({ where: { id } });
+    if (!existing) {
       throw new NotFoundError('Product not found');
     }
-    await product.deleteOne();
+    await prisma.product.delete({ where: { id } });
   }
 }

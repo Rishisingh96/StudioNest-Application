@@ -1,6 +1,25 @@
 import { BadRequestError } from '../../utils/appError';
 import { FileItemDTO, PhotoItemDTO } from './studio.dto';
-import { IFileItem, IPhotoItem } from '../../models/studioOrder.model';
+
+export interface IFileItem {
+  originalName: string;
+  filename: string;
+  path: string;
+  size: number;
+  mimetype: string;
+  pages: number;
+  pdfUrl?: string;
+  imageUrl?: string;
+  publicId?: string;
+}
+
+export interface IPhotoItem {
+  size: string;
+  combo?: string;
+  quantity: number;
+  price: number;
+  fileName?: string;
+}
 
 export class DocumentService {
   static mapNotesFiles(files?: FileItemDTO[]): IFileItem[] {

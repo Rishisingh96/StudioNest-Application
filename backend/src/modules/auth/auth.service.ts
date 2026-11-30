@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { User, IUserDocument } from '../../models/user.model';
+import { Role, User } from '@prisma/client';
+import { prisma } from '../../database/prisma';
 import { RegisterDTO, LoginDTO, AuthResponseDTO } from './auth.dto';
 import { BadRequestError, UnauthorizedError } from '../../utils/appError';
 import { env } from '../../config/env';
@@ -13,8 +14,12 @@ export const generateToken = (id: string): string => {
 export class AuthService {
   static async register(dto: RegisterDTO): Promise<AuthResponseDTO> {
     const { name, email, password } = dto;
+    const normalizedEmail = email.toLowerCase().trim();
 
-    const userExists = await User.findOne({ email });
+    const userExists = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
     if (userExists) {
       throw new BadRequestError('User already exists');
     }
@@ -22,15 +27,14 @@ export class AuthService {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    const user = await User.create({
-      name,
-      email,
-      password: hashedPassword,
+    const user = await prisma.user.create({
+      data: {
+        name: name.trim(),
+        email: normalizedEmail,
+        password: hashedPassword,
+        role: Role.CUSTOMER,
+      },
     });
-
-    if (!user) {
-      throw new BadRequestError('Invalid user data');
-    }
 
     // Generate mock OTP and send welcome email
     const otp = Math.floor(100000 + Math.random() * 900000);
@@ -47,37 +51,50 @@ export class AuthService {
         message,
       });
     } catch (mailError) {
-      // Log email failure without breaking successful registration
       console.error('Failed to send welcome email:', mailError);
     }
 
     return {
-      _id: user._id.toString(),
+      _id: user.id,
       name: user.name,
       email: user.email,
-      role: user.role,
-      token: generateToken(user._id.toString()),
+      role: user.role === Role.ADMIN ? 'admin' : 'user',
+      token: generateToken(user.id),
     };
   }
 
   static async login(dto: LoginDTO): Promise<AuthResponseDTO> {
     const { email, password } = dto;
-    const user = await User.findOne({ email });
+    const normalizedEmail = email.toLowerCase().trim();
+
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
 
     if (user && user.password && (await bcrypt.compare(password, user.password))) {
       return {
-        _id: user._id.toString(),
+        _id: user.id,
         name: user.name,
         email: user.email,
-        role: user.role,
-        token: generateToken(user._id.toString()),
+        role: user.role === Role.ADMIN ? 'admin' : 'user',
+        token: generateToken(user.id),
       };
     }
 
     throw new UnauthorizedError('Invalid email or password');
   }
 
-  static async getUsers(): Promise<IUserDocument[]> {
-    return User.find({}).select('-password');
+  static async getUsers(): Promise<Omit<User, 'password'>[]> {
+    return prisma.user.findMany({
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
   }
 }

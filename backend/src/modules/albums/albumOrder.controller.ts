@@ -1,8 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { AlbumOrderService } from './albumOrder.service';
-import { Album } from '../../models/album.model';
+import { AlbumService } from './album.service';
 import { calculateSheetsAndPrice } from '../../utils/albumCalculation';
-import { UnauthorizedError, BadRequestError, NotFoundError } from '../../utils/appError';
+import { UnauthorizedError, BadRequestError } from '../../utils/appError';
 
 export class AlbumOrderController {
   static async createAlbumOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -123,10 +123,7 @@ export class AlbumOrderController {
       }
 
       const imageCount = Number(totalImages) || (images ? images.length : 0);
-      const album = await Album.findById(albumId);
-      if (!album) {
-        throw new NotFoundError('Album not found');
-      }
+      const album = await AlbumService.getAlbumById(albumId);
 
       const calculation = calculateSheetsAndPrice({
         totalImages: imageCount,
@@ -138,13 +135,13 @@ export class AlbumOrderController {
         success: true,
         data: {
           albumName: album.name,
-          albumType: album.albumType || album.type,
+          albumType: album.albumType,
           totalImages: imageCount,
           imagesPerSheet: album.imagesPerSheet,
           sheets: calculation.sheets,
           pricePerSheet: calculation.pricePerSheet,
           totalPrice: calculation.totalPrice,
-          isRecommended: album.isRecommended,
+          isRecommended: false,
         },
       });
     } catch (error) {

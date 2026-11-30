@@ -7,6 +7,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 const envSchema = z.object({
   PORT: z.string().default('5000').transform(Number),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  DATABASE_URL: z.string().default('postgresql://postgres:postgres@localhost:5432/studionest?schema=public'),
   MONGO_URI: z.string().default('mongodb://127.0.0.1:27017/StudioNest'),
   JWT_SECRET: z.string().default('super_secret_jwt_key_studionest_2026'),
   FRONTEND_URL: z.string().default('http://localhost:3000'),
