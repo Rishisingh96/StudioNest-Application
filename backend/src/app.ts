@@ -1,6 +1,7 @@
 import express, { Application, Request, Response } from 'express';
 import cors from 'cors';
 import path from 'path';
+import fs from 'fs';
 import { env } from './config/env';
 import { errorHandler } from './middleware/error.middleware';
 
@@ -65,11 +66,11 @@ app.use('/api/album-json', albumJsonRoutes);
 app.use('/api/chat', chatRoutes);
 
 // Health check / base route
-if (env.NODE_ENV === 'production') {
+if (env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), '../frontend/build/index.html'))) {
   const buildPath = path.resolve(process.cwd(), '../frontend/build');
   app.use(express.static(buildPath));
 
-  app.get('*', (_req: Request, res: Response) => {
+  app.get('/{*splat}', (_req: Request, res: Response) => {
     res.sendFile(path.resolve(buildPath, 'index.html'));
   });
 } else {
