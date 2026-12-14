@@ -1,8 +1,8 @@
 {
   "installCommand": "npm ci --legacy-peer-deps",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://YOUR-BACKEND.onrender.com/api/:path*" },
-    { "source": "/uploads/:path*", "destination": "https://YOUR-BACKEND.onrender.com/uploads/:path*" },
+    { "source": "/api/:path*", "destination": "https://studionest-api.onrender.com/api/:path*" },
+    { "source": "/uploads/:path*", "destination": "https://studionest-api.onrender.com/uploads/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
