@@ -276,7 +276,7 @@ During the deep source inspection, the following critical defects and security v
 | **Mongoose Version** | Mongoose 9 | Verified: `mongoose@^9.4.1` in `backend/package.json`. |
 | **Razorpay Integration** | Implemented | Incomplete: `razorpay` package installed, but controller uses mock UPI QR string and dummy verification. |
 | **Single-Node Deployment** | Optimized for Render | Partially verified: `server.js` serves `../frontend/build` in production, but several frontend files break in production due to hardcoded `http://localhost:5000` URLs. |
-| **Seed Credentials** | `admin@rishi.com` / `password123` | Inaccurate in README: `backend/seed.js` sets password to `Rishi@9838`. |
+| **Seed Credentials** | `admin@rishi.com` / `password123` | Inaccurate in README: `backend/seed.js` sets password to `<removed>`. |
 | **Album Catalog** | Dynamic DB backed | Mixed: DB model exists, but `album.service.js` and `AlbumCreation.jsx` fall back to hardcoded static arrays. |
 | **Document Orders** | Handled via `DocumentOrder` | Inaccurate: Active controllers use `Studio` model; `DocumentOrder.js` is completely unused. |
 

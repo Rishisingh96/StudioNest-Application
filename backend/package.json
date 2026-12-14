@@ -6,6 +6,7 @@
   "main": "dist/server.js",
   "scripts": {
     "build": "tsc",
+    "prestart": "node dist/scripts/seed.js || echo seed failed",
     "start": "node dist/server.js",
     "dev": "nodemon --watch src --ext ts --exec \"tsc && node dist/server.js\"",
     "seed": "tsc && node dist/scripts/seed.js",

@@ -6,25 +6,29 @@ export const seedDatabase = async (): Promise<void> => {
   try {
     console.log('🌱 Starting database seeding with Prisma...');
 
-    // 1. Seed Admin User
+    // 1. Seed Admin User (password comes from the ADMIN_PASSWORD environment variable)
+    const adminEmail = process.env.ADMIN_EMAIL || 'admin@rishi.com';
+    const adminPassword = process.env.ADMIN_PASSWORD;
     const existingAdmin = await prisma.user.findUnique({
-      where: { email: 'admin@rishi.com' },
+      where: { email: adminEmail },
     });
 
-    if (!existingAdmin) {
+    if (existingAdmin) {
+      console.log('ℹ️ Admin user already exists');
+    } else if (!adminPassword) {
+      console.log('⚠️ ADMIN_PASSWORD not set, skipping admin user');
+    } else {
       const salt = await bcrypt.genSalt(10);
-      const hashedPassword = await bcrypt.hash('Rishi@9838', salt);
+      const hashedPassword = await bcrypt.hash(adminPassword, salt);
       await prisma.user.create({
         data: {
           name: 'Admin User',
-          email: 'admin@rishi.com',
+          email: adminEmail,
           password: hashedPassword,
           role: Role.ADMIN,
         },
       });
-      console.log('✅ Admin user created (admin@rishi.com)');
-    } else {
-      console.log('ℹ️ Admin user already exists');
+      console.log(`✅ Admin user created (${adminEmail})`);
     }
 
     // 2. Seed Categories & Products
