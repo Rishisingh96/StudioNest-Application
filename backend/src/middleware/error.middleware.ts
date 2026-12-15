@@ -4,13 +4,20 @@ import { env } from '../config/env';
 import { Prisma } from '@prisma/client';
 
 export const errorHandler = (
-  err: Error | AppError,
+  err: Error | AppError | Record<string, unknown>,
   _req: Request,
   res: Response,
   _next: NextFunction
 ): void => {
   let statusCode = 500;
   let message = 'An unexpected internal server error occurred';
+  const errObj = err as {
+    name?: string;
+    message?: string;
+    stack?: string;
+    statusCode?: number;
+    error?: { description?: string };
+  };
 
   if (err instanceof AppError) {
     statusCode = err.statusCode;
@@ -33,14 +40,20 @@ export const errorHandler = (
   } else if (err instanceof Prisma.PrismaClientValidationError) {
     statusCode = 400;
     message = 'Invalid database query input parameters';
-  } else if (err.name === 'ValidationError') {
+  } else if (errObj?.name === 'ValidationError') {
     statusCode = 400;
-    message = err.message;
-  } else if (err.name === 'CastError') {
+    message = errObj.message || 'Validation error';
+  } else if (errObj?.name === 'CastError') {
     statusCode = 400;
     message = 'Invalid resource identifier format';
-  } else if (err.message) {
-    message = err.message;
+  } else if (errObj?.error?.description) {
+    statusCode =
+      typeof errObj.statusCode === 'number' && errObj.statusCode >= 400 && errObj.statusCode < 500
+        ? errObj.statusCode
+        : 502;
+    message = errObj.error.description;
+  } else if (errObj?.message) {
+    message = errObj.message;
   }
 
   if (statusCode >= 500) {
@@ -49,6 +62,6 @@ export const errorHandler = (
 
   res.status(statusCode).json({
     message,
-    ...(env.NODE_ENV === 'development' && { stack: err.stack }),
+    ...(env.NODE_ENV === 'development' && errObj?.stack ? { stack: errObj.stack } : {}),
   });
 };

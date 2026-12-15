@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { toast } from 'sonner';
+import PasswordInput from '../components/PasswordInput';
 import '../styles/auth.css';
 
 const ForgotPassword: React.FC = () => {
@@ -9,10 +10,23 @@ const ForgotPassword: React.FC = () => {
   const [identifier, setIdentifier] = useState<string>('');
   const [otp, setOtp] = useState<string>('');
   const [newPassword, setNewPassword] = useState<string>('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState<string>('');
   const [message, setMessage] = useState<string>('');
   const [devOtp, setDevOtp] = useState<string>('');
+  const [otpSecondsLeft, setOtpSecondsLeft] = useState<number>(0);
   const [error, setError] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    if (step !== 'reset' || otpSecondsLeft <= 0) return undefined;
+    const timer = window.setInterval(() => {
+      setOtpSecondsLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [step, otpSecondsLeft]);
+
+  const passwordsEntered = newPassword.length > 0 && confirmNewPassword.length > 0;
+  const passwordsMatch = newPassword === confirmNewPassword;
 
   const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,14 +41,20 @@ const ForgotPassword: React.FC = () => {
       const data = await res.json();
       if (res.ok) {
         setMessage(data.message);
+        toast.success(data.message || 'Password reset OTP sent!');
         if (data.devPreviewOtp) setDevOtp(data.devPreviewOtp);
+        setOtpSecondsLeft(Number(data.otpExpiresInSeconds) || 120);
         setStep('reset');
       } else {
-        setError(data.message || 'Could not send reset OTP');
+        const msg = data.message || 'Could not send reset OTP';
+        setError(msg);
+        toast.error(msg);
       }
     } catch (err) {
       console.error('Forgot password error:', err);
-      setError('Network or server error');
+      const msg = 'Network or server error';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -43,6 +63,21 @@ const ForgotPassword: React.FC = () => {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    if (newPassword.length < 6) {
+      const msg = 'New password must be at least 6 characters long';
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (newPassword !== confirmNewPassword) {
+      const msg = 'New Password and Confirm Password do not match';
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch('/api/auth/reset-password', {
@@ -56,7 +91,7 @@ const ForgotPassword: React.FC = () => {
       });
       const data = await res.json();
       if (res.ok) {
-        toast.success(data.message || 'Password reset successful!');
+        toast.success(data.message || 'Password reset successful! Please log in.');
         navigate('/login');
       } else {
         const msg = data.message || 'Password reset failed';
@@ -65,7 +100,9 @@ const ForgotPassword: React.FC = () => {
       }
     } catch (err) {
       console.error('Reset password error:', err);
-      setError('Network or server error');
+      const msg = 'Network or server error';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -76,18 +113,18 @@ const ForgotPassword: React.FC = () => {
       {step === 'request' ? (
         <form onSubmit={handleRequestOtp} className="auth-form">
           <h2>Reset Password</h2>
-          <p style={{ color: '#a1a1aa', fontSize: '0.9rem', marginBottom: '12px' }}>
-            Enter your registered email or mobile number to receive a 6-digit OTP.
-          </p>
-          {error && <p style={{ color: '#ef4444', marginBottom: '12px' }}>{error}</p>}
+          <div className="auth-subtitle">
+            Enter your registered mobile number or email to receive a 6-digit OTP.
+          </div>
+          {error && <div className="auth-error-banner">{error}</div>}
           <input
             type="text"
-            placeholder="Email or Mobile Number"
+            placeholder="Mobile Number or Email"
             value={identifier}
             onChange={(e) => setIdentifier(e.target.value)}
             required
           />
-          <button type="submit" className="btn" disabled={loading}>
+          <button type="submit" className="btn" style={{ width: '100%' }} disabled={loading}>
             {loading ? 'Sending OTP...' : 'Send Reset OTP'}
           </button>
           <p>
@@ -97,41 +134,79 @@ const ForgotPassword: React.FC = () => {
       ) : (
         <form onSubmit={handleResetPassword} className="auth-form">
           <h2>Enter Reset OTP</h2>
-          {message && <p style={{ color: '#10b981', fontSize: '0.9rem', marginBottom: '10px' }}>{message}</p>}
-          {devOtp && (
-            <div
-              style={{
-                background: 'rgba(249, 115, 22, 0.12)',
-                border: '1px solid #f97316',
-                borderRadius: '6px',
-                padding: '8px 12px',
-                marginBottom: '12px',
-                fontSize: '0.85rem',
-                color: '#fdba74',
-              }}
-            >
-              Dev Preview Reset OTP: <strong>{devOtp}</strong>
+          {message && (
+            <div className="auth-success-banner">
+              <div>
+                <strong>Sent to:</strong> {identifier}
+              </div>
+              <div
+                style={{
+                  marginTop: '4px',
+                  fontSize: '0.84rem',
+                  color: otpSecondsLeft <= 0 ? '#fca5a5' : '#6ee7b7',
+                }}
+              >
+                {otpSecondsLeft <= 0
+                  ? 'Reset OTP expired (2:00 limit). Please request a new OTP.'
+                  : `Expires in ${String(Math.floor(otpSecondsLeft / 60)).padStart(2, '0')}:${String(
+                      otpSecondsLeft % 60
+                    ).padStart(2, '0')} (valid for 2 minutes)`}
+              </div>
             </div>
           )}
-          {error && <p style={{ color: '#ef4444', marginBottom: '12px' }}>{error}</p>}
+          {devOtp && (
+            <div className="dev-otp-banner">
+              <span>
+                Dev Reset OTP: <strong>{devOtp}</strong>
+              </span>
+              <button
+                type="button"
+                className="dev-otp-fill-btn"
+                onClick={() => setOtp(devOtp)}
+              >
+                Auto-fill
+              </button>
+            </div>
+          )}
+          {error && <div className="auth-error-banner">{error}</div>}
           <input
             type="text"
+            className="otp-input"
             inputMode="numeric"
             maxLength={6}
-            placeholder="6-digit OTP"
+            placeholder="••••••"
+            aria-label="6-digit Reset OTP"
             value={otp}
             onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
             required
           />
-          <input
-            type="password"
+          <PasswordInput
             placeholder="New Password (min 6 characters)"
             minLength={6}
             value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
+            onChange={setNewPassword}
+            autoComplete="new-password"
             required
           />
-          <button type="submit" className="btn" disabled={loading || otp.length !== 6}>
+          <PasswordInput
+            placeholder="Confirm New Password"
+            minLength={6}
+            value={confirmNewPassword}
+            onChange={setConfirmNewPassword}
+            autoComplete="new-password"
+            required
+          />
+          {passwordsEntered && (
+            <div className={`field-hint ${passwordsMatch ? 'match' : 'mismatch'}`}>
+              {passwordsMatch ? 'Passwords match' : 'Passwords do not match'}
+            </div>
+          )}
+          <button
+            type="submit"
+            className="btn"
+            style={{ width: '100%' }}
+            disabled={loading || otp.length !== 6}
+          >
             {loading ? 'Resetting...' : 'Reset Password'}
           </button>
           <p>

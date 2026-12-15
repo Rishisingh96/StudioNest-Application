@@ -1,4 +1,12 @@
-import cartReducer, { addToCart, removeFromCart, clearCart, CartItemState, CartState } from './cartSlice';
+import cartReducer, {
+  addToCart,
+  removeFromCart,
+  clearCart,
+  syncCartForUser,
+  getCartStorageKey,
+  CartItemState,
+  CartState,
+} from './cartSlice';
 
 describe('Redux cartSlice reducer', () => {
   const initialTestState: CartState = {
@@ -51,5 +59,28 @@ describe('Redux cartSlice reducer', () => {
     };
     const nextState = cartReducer(stateWithItems, clearCart());
     expect(nextState.cartItems).toEqual([]);
+  });
+
+  it('isolates cart items per user across login and logout transitions', () => {
+    localStorage.clear();
+
+    // User 1 logs in and adds item
+    let state = cartReducer(initialTestState, syncCartForUser('user-1'));
+    state = cartReducer(state, addToCart(sampleItem));
+    expect(state.cartItems).toHaveLength(1);
+    expect((localStorage.getItem(getCartStorageKey('user-1')) || '').includes('prod-001')).toBe(true);
+
+    // User 1 logs out -> cart cleared immediately
+    state = cartReducer(state, syncCartForUser(null));
+    expect(state.cartItems).toEqual([]);
+
+    // User 2 logs in -> does NOT see User 1's cart item
+    state = cartReducer(state, syncCartForUser('user-2'));
+    expect(state.cartItems).toEqual([]);
+
+    // User 1 logs back in -> sees their own saved cart item
+    state = cartReducer(state, syncCartForUser('user-1'));
+    expect(state.cartItems).toHaveLength(1);
+    expect(state.cartItems[0].productId).toBe('prod-001');
   });
 });

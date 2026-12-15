@@ -3,8 +3,9 @@ import { UserRoleType } from '../../constants/roles';
 export interface RegisterDTO {
   name: string;
   email: string;
-  phone?: string;
+  phone: string;
   password: string;
+  confirmPassword?: string;
 }
 
 export interface RegisterResponseDTO {
@@ -20,6 +21,8 @@ export interface RegisterResponseDTO {
     emailOtp?: string;
     phoneOtp?: string;
   };
+  otpExpiresInSeconds?: number;
+  otpExpiresAt?: string;
 }
 
 export interface VerifyOtpDTO {

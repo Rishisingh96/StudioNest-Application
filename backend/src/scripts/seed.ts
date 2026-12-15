@@ -14,10 +14,10 @@ export const seedDatabase = async (): Promise<void> => {
     });
 
     if (existingAdmin) {
-      if (!existingAdmin.isEmailVerified) {
+      if (!existingAdmin.isEmailVerified || !existingAdmin.isPhoneVerified) {
         await prisma.user.update({
           where: { id: existingAdmin.id },
-          data: { isEmailVerified: true },
+          data: { isEmailVerified: true, isPhoneVerified: true },
         });
       }
       console.log('ℹ️ Admin user already exists');
@@ -33,6 +33,7 @@ export const seedDatabase = async (): Promise<void> => {
           password: hashedPassword,
           role: Role.ADMIN,
           isEmailVerified: true,
+          isPhoneVerified: true,
         },
       });
       console.log(`✅ Admin user created (${adminEmail})`);

@@ -38,19 +38,59 @@ export interface CartItemState {
 
 export interface CartState {
   cartItems: CartItemState[];
+  ownerUserId?: string | null;
 }
 
-const loadCartFromStorage = (): CartItemState[] => {
+const getActiveUserIdFromStorage = (): string | null => {
   try {
-    const saved = localStorage.getItem('cartItems');
+    const raw = localStorage.getItem('userInfo') || localStorage.getItem('user');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { _id?: string; id?: string };
+    return parsed._id || parsed.id || null;
+  } catch {
+    return null;
+  }
+};
+
+export const getCartStorageKey = (userId?: string | null): string =>
+  userId ? `cartItems_${userId}` : 'cartItems_guest';
+
+const clearLegacyGlobalCart = (): void => {
+  try {
+    // Remove pre-isolation global cart key so items from another user never leak
+    localStorage.removeItem('cartItems');
+  } catch {
+    // ignore storage errors in restricted environments
+  }
+};
+
+const loadCartFromStorage = (userId?: string | null): CartItemState[] => {
+  try {
+    clearLegacyGlobalCart();
+    const resolvedUserId = userId !== undefined ? userId : getActiveUserIdFromStorage();
+    const saved = localStorage.getItem(getCartStorageKey(resolvedUserId));
     return saved ? JSON.parse(saved) : [];
   } catch {
     return [];
   }
 };
 
+const persistCartToStorage = (items: CartItemState[], ownerUserId?: string | null): void => {
+  try {
+    clearLegacyGlobalCart();
+    const resolvedUserId =
+      ownerUserId !== undefined ? ownerUserId : getActiveUserIdFromStorage();
+    localStorage.setItem(getCartStorageKey(resolvedUserId), JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+};
+
+const initialOwnerId = getActiveUserIdFromStorage();
+
 const initialState: CartState = {
-  cartItems: loadCartFromStorage(),
+  cartItems: loadCartFromStorage(initialOwnerId),
+  ownerUserId: initialOwnerId,
 };
 
 const cartSlice = createSlice({
@@ -72,21 +112,45 @@ const cartSlice = createSlice({
       } else {
         state.cartItems.push(item);
       }
-      localStorage.setItem('cartItems', JSON.stringify(state.cartItems));
+      persistCartToStorage(state.cartItems, state.ownerUserId);
     },
     removeFromCart: (state, action: PayloadAction<string>) => {
       const targetId = action.payload;
       state.cartItems = state.cartItems.filter(
         (x) => (x.productId || x._id) !== targetId
       );
-      localStorage.setItem('cartItems', JSON.stringify(state.cartItems));
+      persistCartToStorage(state.cartItems, state.ownerUserId);
     },
     clearCart: (state) => {
       state.cartItems = [];
-      localStorage.removeItem('cartItems');
+      try {
+        clearLegacyGlobalCart();
+        const resolvedUserId =
+          state.ownerUserId !== undefined
+            ? state.ownerUserId
+            : getActiveUserIdFromStorage();
+        localStorage.removeItem(getCartStorageKey(resolvedUserId));
+      } catch {
+        // ignore storage errors
+      }
+    },
+    syncCartForUser: (state, action: PayloadAction<string | null>) => {
+      const nextUserId = action.payload;
+      state.ownerUserId = nextUserId;
+      clearLegacyGlobalCart();
+      if (!nextUserId) {
+        state.cartItems = [];
+        try {
+          localStorage.removeItem(getCartStorageKey(null));
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      state.cartItems = loadCartFromStorage(nextUserId);
     },
   },
 });
 
-export const { addToCart, removeFromCart, clearCart } = cartSlice.actions;
+export const { addToCart, removeFromCart, clearCart, syncCartForUser } = cartSlice.actions;
 export default cartSlice.reducer;

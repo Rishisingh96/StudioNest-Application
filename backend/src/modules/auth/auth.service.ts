@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { Role, User, VerificationChannel, VerificationPurpose } from '@prisma/client';
+import { Role, VerificationChannel, VerificationPurpose } from '@prisma/client';
 import { prisma } from '../../database/prisma';
 import {
   RegisterDTO,
@@ -18,7 +18,8 @@ import { sendEmail } from '../../utils/email';
 import { sendSms, normalizePhone, isValidPhone } from '../../utils/sms';
 import { generateSecureOtp, hashVerificationCode, verifyCodeHash } from '../../utils/otp';
 
-const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const OTP_TTL_MS = 2 * 60 * 1000; // 2 minutes
+const OTP_TTL_SECONDS = 120;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const MAX_OTP_ATTEMPTS = 5;
 
@@ -29,15 +30,30 @@ export const generateToken = (id: string): string => {
 export class UnverifiedAccountError extends ForbiddenError {
   public email: string;
   public phone: string | null;
+  public devPreviewOtp?: { phoneOtp?: string };
+  public otpExpiresInSeconds?: number;
+  public otpExpiresAt?: string;
 
-  constructor(email: string, phone: string | null) {
-    super('Please verify your email or phone OTP before logging in.');
+  constructor(
+    email: string,
+    phone: string | null,
+    devPreviewOtp?: { phoneOtp?: string },
+    otpExpiresInSeconds?: number,
+    otpExpiresAt?: string
+  ) {
+    super('Please verify your mobile number OTP before logging in.');
     this.email = email;
     this.phone = phone;
+    this.devPreviewOtp = devPreviewOtp;
+    this.otpExpiresInSeconds = otpExpiresInSeconds;
+    this.otpExpiresAt = otpExpiresAt;
   }
 }
 
 export class AuthService {
+  // Dev-only in-memory preview cache so unverified login redirects can display the active OTP without storing plaintext in DB
+  private static devOtpCache = new Map<string, { otp: string; expiresAt: number }>();
+
   private static isEmailConfigured(): boolean {
     return Boolean(
       env.GMAIL_USER &&
@@ -53,9 +69,9 @@ export class AuthService {
     target: string,
     channel: VerificationChannel,
     purpose: VerificationPurpose,
-    userName: string
-  ): Promise<{ sent: boolean; devOtp?: string }> {
-    // Enforce resend cooldown on active non-consumed OTPs
+    userName: string,
+    skipCooldown = false
+  ): Promise<{ sent: boolean; devOtp?: string; expiresAt: Date }> {
     const latest = await prisma.verificationCode.findFirst({
       where: {
         userId,
@@ -66,12 +82,11 @@ export class AuthService {
       orderBy: { createdAt: 'desc' },
     });
 
-    if (latest && Date.now() - latest.createdAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+    if (!skipCooldown && latest && Date.now() - latest.createdAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
       const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (Date.now() - latest.createdAt.getTime())) / 1000);
       throw new AppError(`Please wait ${waitSec}s before requesting another OTP.`, 429);
     }
 
-    // Invalidate any prior unconsumed codes for same user/channel/purpose
     await prisma.verificationCode.updateMany({
       where: {
         userId,
@@ -102,28 +117,21 @@ export class AuthService {
 
     let sent = false;
     if (channel === VerificationChannel.EMAIL) {
-      const subject =
-        purpose === VerificationPurpose.PASSWORD_RESET
-          ? 'StudioNest - Password Reset OTP'
-          : 'StudioNest - Verify Your Account OTP';
-      const heading =
-        purpose === VerificationPurpose.PASSWORD_RESET
-          ? 'Password Reset Request'
-          : `Welcome to StudioNest, ${userName}!`;
       const message = `
         <div style="font-family: Arial, sans-serif; max-width: 520px; margin: auto; padding: 20px; border: 1px solid #eee; border-radius: 8px;">
-          <h2 style="color: #f97316;">${heading}</h2>
-          <p>Your one-time verification code is:</p>
+          <h2 style="color: #f97316;">StudioNest - Password Reset OTP</h2>
+          <p>Hello ${userName}, your one-time password reset code is:</p>
           <div style="font-size: 28px; font-weight: bold; letter-spacing: 6px; padding: 12px 18px; background: #18181b; color: #fff; display: inline-block; border-radius: 6px;">${otp}</div>
-          <p style="margin-top: 16px; color: #555;">This OTP expires in <strong>10 minutes</strong> and can only be used once. Do not share it with anyone.</p>
+          <p style="margin-top: 16px; color: #555;">This OTP expires in <strong>2 minutes</strong> and can only be used once.</p>
         </div>
       `;
-      sent = await sendEmail({ email: target, subject, message });
-      if (!sent && env.NODE_ENV !== 'production') {
-        console.log(`[AuthService:DEV] Email OTP for ${target} (${purpose}): ${otp}`);
-      }
+      sent = await sendEmail({
+        email: target,
+        subject: 'StudioNest - Password Reset OTP',
+        message,
+      });
     } else {
-      const smsMsg = `StudioNest verification code: ${otp}. Valid for 10 minutes. Do not share with anyone.`;
+      const smsMsg = `StudioNest verification OTP: ${otp}. Valid for 2 minutes. Do not share it with anyone.`;
       sent = await sendSms({ phone: target, message: smsMsg, otp });
     }
 
@@ -132,25 +140,36 @@ export class AuthService {
       ((channel === VerificationChannel.EMAIL && !this.isEmailConfigured()) ||
         (channel === VerificationChannel.PHONE && env.SMS_PROVIDER === 'console'));
 
+    if (exposeDevOtp) {
+      this.devOtpCache.set(`${userId}:${channel}:${purpose}`, {
+        otp,
+        expiresAt: expiresAt.getTime(),
+      });
+    }
+
     return {
       sent,
       ...(exposeDevOtp ? { devOtp: otp } : {}),
+      expiresAt,
     };
   }
 
   static async register(dto: RegisterDTO): Promise<RegisterResponseDTO> {
-    const { name, email, phone, password } = dto;
-    if (!name || !email || !password) {
-      throw new BadRequestError('Name, email, and password are required');
+    const { name, email, phone, password, confirmPassword } = dto;
+    if (!name || !email || !phone || !password) {
+      throw new BadRequestError('Name, email, mobile number, and password are required');
     }
     if (password.length < 6) {
       throw new BadRequestError('Password must be at least 6 characters long');
     }
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      throw new BadRequestError('Password and Confirm Password do not match');
+    }
 
     const normalizedEmail = email.toLowerCase().trim();
-    const trimmedPhone = phone ? normalizePhone(phone) : null;
+    const trimmedPhone = normalizePhone(phone);
 
-    if (trimmedPhone && !isValidPhone(trimmedPhone)) {
+    if (!isValidPhone(trimmedPhone)) {
       throw new BadRequestError('Please enter a valid 10-digit mobile number or E.164 phone number');
     }
 
@@ -161,13 +180,11 @@ export class AuthService {
       throw new BadRequestError('An account with this email already exists');
     }
 
-    if (trimmedPhone) {
-      const existingPhone = await prisma.user.findUnique({
-        where: { phone: trimmedPhone },
-      });
-      if (existingPhone) {
-        throw new BadRequestError('An account with this phone number already exists');
-      }
+    const existingPhone = await prisma.user.findUnique({
+      where: { phone: trimmedPhone },
+    });
+    if (existingPhone) {
+      throw new BadRequestError('An account with this mobile number already exists');
     }
 
     const salt = await bcrypt.genSalt(10);
@@ -185,43 +202,27 @@ export class AuthService {
       },
     });
 
-    const emailDispatch = await this.issueOtp(
+    // Flipkart-style Phone OTP verification (no email verification needed)
+    const smsDispatch = await this.issueOtp(
       user.id,
-      user.email,
-      VerificationChannel.EMAIL,
-      VerificationPurpose.REGISTER_VERIFY,
+      trimmedPhone,
+      VerificationChannel.PHONE,
+      VerificationPurpose.PHONE_VERIFY,
       user.name
     );
 
-    let smsDispatch: { sent: boolean; devOtp?: string } = { sent: false };
-    if (user.phone) {
-      smsDispatch = await this.issueOtp(
-        user.id,
-        user.phone,
-        VerificationChannel.PHONE,
-        VerificationPurpose.PHONE_VERIFY,
-        user.name
-      );
-    }
-
-    const devPreviewOtp =
-      emailDispatch.devOtp || smsDispatch.devOtp
-        ? {
-            ...(emailDispatch.devOtp ? { emailOtp: emailDispatch.devOtp } : {}),
-            ...(smsDispatch.devOtp ? { phoneOtp: smsDispatch.devOtp } : {}),
-          }
-        : undefined;
-
     return {
-      message: 'Registration successful! Please verify your one-time OTP before logging in.',
+      message: 'Account created! Enter the 6-digit OTP sent to your mobile number to verify.',
       requiresVerification: true,
       email: user.email,
       phone: user.phone,
       channels: {
-        emailSent: emailDispatch.sent,
+        emailSent: false,
         smsSent: smsDispatch.sent,
       },
-      ...(devPreviewOtp ? { devPreviewOtp } : {}),
+      ...(smsDispatch.devOtp ? { devPreviewOtp: { phoneOtp: smsDispatch.devOtp } } : {}),
+      otpExpiresInSeconds: OTP_TTL_SECONDS,
+      otpExpiresAt: smsDispatch.expiresAt.toISOString(),
     };
   }
 
@@ -234,31 +235,20 @@ export class AuthService {
     const otp = String(dto.otp || '').trim();
 
     if (!rawIdentifier || !/^\d{6}$/.test(otp)) {
-      throw new BadRequestError('Valid identifier and 6-digit OTP are required');
+      throw new BadRequestError('Valid mobile number and 6-digit OTP are required');
     }
 
-    const isEmail = rawIdentifier.includes('@');
-    const channel =
-      dto.channel === 'PHONE'
-        ? VerificationChannel.PHONE
-        : dto.channel === 'EMAIL'
-        ? VerificationChannel.EMAIL
-        : isEmail
-        ? VerificationChannel.EMAIL
-        : VerificationChannel.PHONE;
-
+    const isEmail = dto.channel === 'EMAIL' || (dto.channel !== 'PHONE' && rawIdentifier.includes('@'));
+    const channel = isEmail ? VerificationChannel.EMAIL : VerificationChannel.PHONE;
     const target = isEmail ? rawIdentifier.toLowerCase() : normalizePhone(rawIdentifier);
-    const purpose =
-      channel === VerificationChannel.EMAIL
-        ? VerificationPurpose.REGISTER_VERIFY
-        : VerificationPurpose.PHONE_VERIFY;
+    const purpose = isEmail ? VerificationPurpose.REGISTER_VERIFY : VerificationPurpose.PHONE_VERIFY;
 
     const user = await prisma.user.findUnique({
       where: isEmail ? { email: target } : { phone: target },
     });
 
     if (!user) {
-      throw new BadRequestError('Invalid verification request');
+      throw new BadRequestError('Account not found for the provided mobile number');
     }
 
     const record = await prisma.verificationCode.findFirst({
@@ -318,18 +308,12 @@ export class AuthService {
 
       return tx.user.update({
         where: { id: user.id },
-        data:
-          channel === VerificationChannel.EMAIL
-            ? { isEmailVerified: true }
-            : { isPhoneVerified: true },
+        data: isEmail ? { isEmailVerified: true } : { isPhoneVerified: true },
       });
     });
 
     return {
-      message:
-        channel === VerificationChannel.EMAIL
-          ? 'Email verified successfully! You can now log in.'
-          : 'Phone number verified successfully! You can now log in.',
+      message: 'Mobile number verified successfully! You can now log in.',
       isEmailVerified: updatedUser.isEmailVerified,
       isPhoneVerified: updatedUser.isPhoneVerified,
     };
@@ -339,44 +323,41 @@ export class AuthService {
     message: string;
     sent: boolean;
     devPreviewOtp?: string;
+    otpExpiresInSeconds: number;
+    otpExpiresAt: string;
   }> {
     const rawIdentifier = String(dto.identifier || '').trim();
     if (!rawIdentifier) {
-      throw new BadRequestError('Email or phone number is required');
+      throw new BadRequestError('Mobile number is required');
     }
 
-    const isEmail = rawIdentifier.includes('@');
-    const channel =
-      dto.channel === 'PHONE'
-        ? VerificationChannel.PHONE
-        : dto.channel === 'EMAIL'
-        ? VerificationChannel.EMAIL
-        : isEmail
-        ? VerificationChannel.EMAIL
-        : VerificationChannel.PHONE;
-
+    const isEmail = dto.channel === 'EMAIL' || (dto.channel !== 'PHONE' && rawIdentifier.includes('@'));
+    const channel = isEmail ? VerificationChannel.EMAIL : VerificationChannel.PHONE;
     const target = isEmail ? rawIdentifier.toLowerCase() : normalizePhone(rawIdentifier);
+
     const user = await prisma.user.findUnique({
       where: isEmail ? { email: target } : { phone: target },
     });
 
     if (!user) {
-      throw new BadRequestError('Account not found for the provided email or phone');
+      throw new BadRequestError('Account not found for the provided mobile number');
     }
 
     const purpose =
       dto.purpose === 'PASSWORD_RESET'
         ? VerificationPurpose.PASSWORD_RESET
-        : channel === VerificationChannel.EMAIL
+        : isEmail
         ? VerificationPurpose.REGISTER_VERIFY
         : VerificationPurpose.PHONE_VERIFY;
 
     const result = await this.issueOtp(user.id, target, channel, purpose, user.name);
 
     return {
-      message: `A new OTP has been sent to your ${channel === VerificationChannel.EMAIL ? 'email' : 'phone'}.`,
+      message: `A new 6-digit OTP has been sent to ${target}.`,
       sent: result.sent,
       ...(result.devOtp ? { devPreviewOtp: result.devOtp } : {}),
+      otpExpiresInSeconds: OTP_TTL_SECONDS,
+      otpExpiresAt: result.expiresAt.toISOString(),
     };
   }
 
@@ -385,7 +366,7 @@ export class AuthService {
     const { password } = dto;
 
     if (!rawIdentifier || !password) {
-      throw new BadRequestError('Email/phone and password are required');
+      throw new BadRequestError('Mobile number/email and password are required');
     }
 
     const isEmail = rawIdentifier.includes('@');
@@ -399,9 +380,59 @@ export class AuthService {
       throw new UnauthorizedError('Invalid credentials');
     }
 
-    // Enforce one-time verification (Email OR Phone verified) before issuing JWT
-    if (!user.isEmailVerified && !user.isPhoneVerified) {
-      throw new UnverifiedAccountError(user.email, user.phone);
+    // Flipkart-style check: require verified mobile OTP (admins seeded verified are allowed)
+    if (!user.isPhoneVerified && user.role !== Role.ADMIN) {
+      let devPreviewOtp: { phoneOtp?: string } | undefined;
+      let otpExpiresInSeconds: number | undefined;
+      let otpExpiresAt: string | undefined;
+
+      if (env.NODE_ENV !== 'production' && env.SMS_PROVIDER === 'console' && user.phone) {
+        const cacheKey = `${user.id}:${VerificationChannel.PHONE}:${VerificationPurpose.PHONE_VERIFY}`;
+        const cached = this.devOtpCache.get(cacheKey);
+        const activeRecord = await prisma.verificationCode.findFirst({
+          where: {
+            userId: user.id,
+            channel: VerificationChannel.PHONE,
+            purpose: VerificationPurpose.PHONE_VERIFY,
+            consumedAt: null,
+            expiresAt: { gt: new Date() },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+
+        if (
+          cached &&
+          cached.expiresAt > Date.now() &&
+          activeRecord &&
+          verifyCodeHash(cached.otp, activeRecord.codeHash, user.phone, VerificationPurpose.PHONE_VERIFY)
+        ) {
+          devPreviewOtp = { phoneOtp: cached.otp };
+          otpExpiresInSeconds = Math.max(1, Math.floor((activeRecord.expiresAt.getTime() - Date.now()) / 1000));
+          otpExpiresAt = activeRecord.expiresAt.toISOString();
+        } else {
+          const issued = await this.issueOtp(
+            user.id,
+            user.phone,
+            VerificationChannel.PHONE,
+            VerificationPurpose.PHONE_VERIFY,
+            user.name,
+            true
+          );
+          if (issued.devOtp) {
+            devPreviewOtp = { phoneOtp: issued.devOtp };
+          }
+          otpExpiresInSeconds = OTP_TTL_SECONDS;
+          otpExpiresAt = issued.expiresAt.toISOString();
+        }
+      }
+
+      throw new UnverifiedAccountError(
+        user.email,
+        user.phone,
+        devPreviewOtp,
+        otpExpiresInSeconds,
+        otpExpiresAt
+      );
     }
 
     return {
@@ -419,10 +450,12 @@ export class AuthService {
   static async forgotPassword(dto: ForgotPasswordDTO): Promise<{
     message: string;
     devPreviewOtp?: string;
+    otpExpiresInSeconds?: number;
+    otpExpiresAt?: string;
   }> {
     const rawIdentifier = String(dto.identifier || '').trim();
     if (!rawIdentifier) {
-      throw new BadRequestError('Email or phone number is required');
+      throw new BadRequestError('Mobile number or email is required');
     }
 
     const isEmail = rawIdentifier.includes('@');
@@ -435,7 +468,7 @@ export class AuthService {
 
     if (!user) {
       return {
-        message: 'If an account matches that email/phone, a password reset OTP has been dispatched.',
+        message: 'If an account matches that mobile/email, a password reset OTP has been dispatched.',
       };
     }
 
@@ -448,8 +481,10 @@ export class AuthService {
     );
 
     return {
-      message: 'If an account matches that email/phone, a password reset OTP has been dispatched.',
+      message: 'If an account matches that mobile/email, a password reset OTP has been dispatched.',
       ...(result.devOtp ? { devPreviewOtp: result.devOtp } : {}),
+      otpExpiresInSeconds: OTP_TTL_SECONDS,
+      otpExpiresAt: result.expiresAt.toISOString(),
     };
   }
 
@@ -459,7 +494,7 @@ export class AuthService {
     const newPassword = String(dto.newPassword || '');
 
     if (!rawIdentifier || !/^\d{6}$/.test(otp) || newPassword.length < 6) {
-      throw new BadRequestError('Valid identifier, 6-digit OTP, and password (min 6 chars) are required');
+      throw new BadRequestError('Valid mobile/email, 6-digit OTP, and password (min 6 chars) are required');
     }
 
     const isEmail = rawIdentifier.includes('@');
@@ -513,9 +548,9 @@ export class AuthService {
         where: { id: user.id },
         data: {
           password: hashedPassword,
-          ...(channel === VerificationChannel.EMAIL
-            ? { isEmailVerified: true }
-            : { isPhoneVerified: true }),
+          ...(channel === VerificationChannel.PHONE
+            ? { isPhoneVerified: true }
+            : { isEmailVerified: true }),
         },
       });
     });
@@ -567,8 +602,8 @@ export class AuthService {
     };
   }
 
-  static async getUsers(): Promise<Omit<User, 'password'>[]> {
-    return prisma.user.findMany({
+  static async getUsers() {
+    const users = await prisma.user.findMany({
       select: {
         id: true,
         name: true,
@@ -582,5 +617,11 @@ export class AuthService {
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    return users.map((u) => ({
+      ...u,
+      _id: u.id,
+      role: u.role === Role.ADMIN ? 'admin' : 'user',
+    }));
   }
 }

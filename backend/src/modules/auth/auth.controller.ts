@@ -53,6 +53,11 @@ export class AuthController {
           requiresVerification: true,
           email: error.email,
           phone: error.phone,
+          ...(error.devPreviewOtp ? { devPreviewOtp: error.devPreviewOtp } : {}),
+          ...(error.otpExpiresInSeconds !== undefined
+            ? { otpExpiresInSeconds: error.otpExpiresInSeconds }
+            : {}),
+          ...(error.otpExpiresAt ? { otpExpiresAt: error.otpExpiresAt } : {}),
         });
         return;
       }

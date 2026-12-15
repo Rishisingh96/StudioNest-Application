@@ -40,7 +40,29 @@ const Shop: React.FC = () => {
         className="search-bar"
       />
       {loading ? (
-        <div>Loading...</div>
+        <div style={{ textAlign: 'center', color: '#a1a1aa', padding: '40px 0' }}>
+          Loading products...
+        </div>
+      ) : filteredProducts.length === 0 ? (
+        <div
+          style={{
+            textAlign: 'center',
+            padding: '48px 24px',
+            background: '#18181b',
+            borderRadius: '12px',
+            border: '1px solid rgba(255,255,255,0.06)',
+            color: '#a1a1aa',
+          }}
+        >
+          <p style={{ fontSize: '1.1rem', marginBottom: '12px', color: '#fafafa' }}>
+            No products match &ldquo;{search}&rdquo;
+          </p>
+          {search && (
+            <button type="button" className="btn" onClick={() => setSearch('')}>
+              Clear Search
+            </button>
+          )}
+        </div>
       ) : (
         <div className="product-grid">
           {filteredProducts.map((product) => (

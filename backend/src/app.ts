@@ -5,6 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { env } from './config/env';
 import { errorHandler } from './middleware/error.middleware';
+import { apiLimiter } from './middleware/rateLimit.middleware';
 
 // Import module routers
 import authRoutes from './modules/auth/auth.routes';
@@ -21,6 +22,9 @@ import albumJsonRoutes from './modules/albums/albumJson.routes';
 import chatRoutes from './modules/chat/chat.routes';
 
 const app: Application = express();
+
+// Trust the CRA dev proxy / reverse proxy headers (required by express-rate-limit for X-Forwarded-For)
+app.set('trust proxy', 1);
 
 // Security HTTP headers
 app.use(
@@ -57,6 +61,9 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // Serve static uploads
 const uploadsPath = path.resolve(process.cwd(), 'uploads');
 app.use('/uploads', express.static(uploadsPath));
+
+// Global API rate limiter across all endpoints
+app.use('/api', apiLimiter);
 
 // API Route Mounts (100% backward compatible)
 app.use('/api/auth', authRoutes);

@@ -190,10 +190,7 @@ const Profile: React.FC = () => {
             <strong>Name:</strong> {user.name}
           </p>
           <p style={{ color: '#a1a1aa', fontSize: '1.1rem', marginBottom: '5px' }}>
-            <strong>Email:</strong> {user.email}{' '}
-            <span style={{ color: user.isEmailVerified ? '#10b981' : '#f59e0b', fontSize: '0.85rem' }}>
-              ({user.isEmailVerified ? 'Verified' : 'Unverified'})
-            </span>
+            <strong>Email:</strong> {user.email}
           </p>
           <p style={{ color: '#a1a1aa', fontSize: '1.1rem', marginBottom: '15px' }}>
             <strong>Phone:</strong> {user.phone || 'Not linked'}{' '}

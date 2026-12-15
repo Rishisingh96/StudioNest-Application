@@ -193,15 +193,22 @@ async function runTests() {
   const user1Email = `qa_user1_${testSuffix}@studionest.test`;
   const user1Phone = `99${String(testSuffix).slice(-8)}`;
   const user2Email = `qa_user2_${testSuffix}@studionest.test`;
+  const user2Phone = `98${String(testSuffix).slice(-8)}`;
   let createdProductId = '';
   let createdAlbumId = '';
 
   try {
-    await recordTest('HTTP Integration - GET / & Security Headers', 'Integration', async () => {
+    await recordTest('HTTP Integration - GET / & Security Headers + Rate Limiting', 'Integration', async () => {
       const res = await fetch(`${baseUrl}/`);
       if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
       if (!res.headers.get('x-content-type-options')) {
         throw new Error('Helmet security headers missing');
+      }
+      const apiRes = await fetch(`${baseUrl}/api/products`, {
+        headers: { 'X-Forwarded-For': '127.0.0.1' },
+      });
+      if (!apiRes.headers.get('ratelimit-limit')) {
+        throw new Error('Global API RateLimit headers missing');
       }
     })();
 
@@ -217,7 +224,7 @@ async function runTests() {
 
     let user1Token = '';
     let user2Token = '';
-    let devEmailOtp = '';
+    let devPhoneOtp = '';
 
     await recordTest('E2E-DB - Register Returns NO JWT & Sends OTP (Blocks Auto-Login)', 'E2E-DB', async () => {
       const res = await fetch(`${baseUrl}/api/auth/register`, {
@@ -228,13 +235,14 @@ async function runTests() {
           email: user1Email,
           phone: user1Phone,
           password: 'Password@123',
+          confirmPassword: 'Password@123',
         }),
       });
       const data: any = await res.json();
       if (res.status !== 201) throw new Error(`Register failed (${res.status}): ${JSON.stringify(data)}`);
       if (data.token) throw new Error('SECURITY VIOLATION: Register still returned a JWT token!');
       if (!data.requiresVerification) throw new Error('Expected requiresVerification=true');
-      devEmailOtp = data.devPreviewOtp?.emailOtp || '';
+      devPhoneOtp = data.devPreviewOtp?.phoneOtp || '';
     })();
 
     await recordTest('E2E-DB - Unverified Login Blocked With 403', 'E2E-DB', async () => {
@@ -250,31 +258,31 @@ async function runTests() {
     })();
 
     await recordTest('E2E-DB - Wrong OTP Rejected & Valid One-Time OTP Verified', 'E2E-DB', async () => {
-      if (!devEmailOtp) {
-        // Real SMTP dispatched email; seed deterministic test OTP hash in DB for E2E API test
+      if (!devPhoneOtp) {
+        // Real SMS gateway dispatched OTP; seed deterministic test OTP hash in DB for E2E API test
         const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: user1Email } });
-        devEmailOtp = '654321';
+        devPhoneOtp = '654321';
         await prisma.verificationCode.updateMany({
-          where: { userId: dbUser.id, channel: 'EMAIL', consumedAt: null },
-          data: { codeHash: hashVerificationCode(devEmailOtp, user1Email, 'REGISTER_VERIFY') },
+          where: { userId: dbUser.id, channel: 'PHONE', consumedAt: null },
+          data: { codeHash: hashVerificationCode(devPhoneOtp, normalizePhone(user1Phone), 'PHONE_VERIFY') },
         });
       }
 
-      const wrongOtp = devEmailOtp === '111111' ? '222222' : '111111';
+      const wrongOtp = devPhoneOtp === '111111' ? '222222' : '111111';
       const badRes = await fetch(`${baseUrl}/api/auth/verify-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: user1Email, otp: wrongOtp, channel: 'EMAIL' }),
+        body: JSON.stringify({ identifier: user1Phone, otp: wrongOtp, channel: 'PHONE' }),
       });
       if (badRes.status !== 400) throw new Error(`Expected 400 for wrong OTP, got ${badRes.status}`);
 
       const goodRes = await fetch(`${baseUrl}/api/auth/verify-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: user1Email, otp: devEmailOtp, channel: 'EMAIL' }),
+        body: JSON.stringify({ identifier: user1Phone, otp: devPhoneOtp, channel: 'PHONE' }),
       });
       const goodData: any = await goodRes.json();
-      if (goodRes.status !== 200 || !goodData.isEmailVerified) {
+      if (goodRes.status !== 200 || !goodData.isPhoneVerified) {
         throw new Error(`OTP verification failed: ${JSON.stringify(goodData)}`);
       }
 
@@ -282,7 +290,7 @@ async function runTests() {
       const reuseRes = await fetch(`${baseUrl}/api/auth/verify-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: user1Email, otp: devEmailOtp, channel: 'EMAIL' }),
+        body: JSON.stringify({ identifier: user1Phone, otp: devPhoneOtp, channel: 'PHONE' }),
       });
       if (reuseRes.status !== 400) {
         throw new Error('OTP was accepted a second time (not one-time!)');
@@ -422,12 +430,18 @@ async function runTests() {
         throw new Error(`Custom studio order failed: ${studioRes.status} ${await studioRes.text()}`);
       }
 
+      const studioJson: any = await studioRes.json();
+      const studioOrderId = studioJson.order?.id;
+
       const listRes = await fetch(`${baseUrl}/api/orders/document`, {
         headers: { Authorization: `Bearer ${user1Token}` },
       });
       const listJson: any = await listRes.json();
       if (listRes.status !== 200 || !Array.isArray(listJson) || listJson.length === 0) {
         throw new Error(`Listing studio orders failed (BigInt serialization check): ${listRes.status}`);
+      }
+      if (!studioOrderId) {
+        throw new Error('Studio order response missing order.id');
       }
     })();
 
@@ -447,22 +461,28 @@ async function runTests() {
       const reg2 = await fetch(`${baseUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'QA User Two', email: user2Email, password: 'Password@123' }),
+        body: JSON.stringify({
+          name: 'QA User Two',
+          email: user2Email,
+          phone: user2Phone,
+          password: 'Password@123',
+          confirmPassword: 'Password@123',
+        }),
       });
       const reg2Data: any = await reg2.json();
-      let user2Otp = reg2Data.devPreviewOtp?.emailOtp || '';
+      let user2Otp = reg2Data.devPreviewOtp?.phoneOtp || '';
       if (!user2Otp) {
         const dbUser2 = await prisma.user.findUniqueOrThrow({ where: { email: user2Email } });
         user2Otp = '765432';
         await prisma.verificationCode.updateMany({
-          where: { userId: dbUser2.id, channel: 'EMAIL', consumedAt: null },
-          data: { codeHash: hashVerificationCode(user2Otp, user2Email, 'REGISTER_VERIFY') },
+          where: { userId: dbUser2.id, channel: 'PHONE', consumedAt: null },
+          data: { codeHash: hashVerificationCode(user2Otp, normalizePhone(user2Phone), 'PHONE_VERIFY') },
         });
       }
       await fetch(`${baseUrl}/api/auth/verify-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: user2Email, otp: user2Otp, channel: 'EMAIL' }),
+        body: JSON.stringify({ identifier: user2Phone, otp: user2Otp, channel: 'PHONE' }),
       });
       const login2 = await fetch(`${baseUrl}/api/auth/login`, {
         method: 'POST',
@@ -493,6 +513,23 @@ async function runTests() {
       });
       if (idorRes.status !== 403) {
         throw new Error(`IDOR vulnerability: User 2 got status ${idorRes.status} on User 1's album order`);
+      }
+
+      // Verify User 2 cannot see User 1's Shop Orders or Studio Orders
+      const user2OrdersRes = await fetch(`${baseUrl}/api/orders/myorders`, {
+        headers: { Authorization: `Bearer ${user2Token}` },
+      });
+      const user2Orders: any[] = (await user2OrdersRes.json()) as any[];
+      if (user2Orders.length !== 0) {
+        throw new Error(`Data isolation breach: User 2 saw ${user2Orders.length} shop orders`);
+      }
+
+      const user2StudioRes = await fetch(`${baseUrl}/api/orders/document`, {
+        headers: { Authorization: `Bearer ${user2Token}` },
+      });
+      const user2StudioOrders: any[] = (await user2StudioRes.json()) as any[];
+      if (user2StudioOrders.length !== 0) {
+        throw new Error(`Data isolation breach: User 2 saw ${user2StudioOrders.length} studio orders`);
       }
     })();
   } finally {

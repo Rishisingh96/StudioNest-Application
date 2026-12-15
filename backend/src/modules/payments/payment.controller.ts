@@ -19,4 +19,13 @@ export class PaymentController {
       next(error);
     }
   }
+
+  static async checkHealth(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const health = await PaymentService.checkRazorpayHealth();
+      res.status(health.ok ? 200 : 502).json(health);
+    } catch (error) {
+      next(error);
+    }
+  }
 }

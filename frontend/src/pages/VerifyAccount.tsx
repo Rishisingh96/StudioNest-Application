@@ -6,32 +6,53 @@ import '../styles/auth.css';
 interface LocationState {
   email?: string;
   phone?: string;
-  devPreviewOtp?: {
-    emailOtp?: string;
-    phoneOtp?: string;
-  };
+  devPreviewOtp?:
+    | {
+        phoneOtp?: string;
+      }
+    | string;
+  otpExpiresInSeconds?: number;
   message?: string;
 }
+
+const extractPhoneOtp = (preview?: LocationState['devPreviewOtp']): string => {
+  if (!preview) return '';
+  if (typeof preview === 'string') return preview;
+  return preview.phoneOtp || '';
+};
+
+const formatTimer = (seconds: number): string => {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
 
 const VerifyAccount: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const state = (location.state as LocationState) || {};
 
-  const [channel, setChannel] = useState<'EMAIL' | 'PHONE'>(
-    state.email ? 'EMAIL' : state.phone ? 'PHONE' : 'EMAIL'
-  );
-  const [identifier, setIdentifier] = useState<string>(state.email || state.phone || '');
+  const initialDevOtp = extractPhoneOtp(state.devPreviewOtp);
+  const initialExpiry =
+    typeof state.otpExpiresInSeconds === 'number'
+      ? state.otpExpiresInSeconds
+      : initialDevOtp
+      ? 120
+      : 0;
+
+  const [phone, setPhone] = useState<string>(state.phone || '');
   const [otp, setOtp] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<string>(
-    state.message || 'Enter the 6-digit one-time verification code sent to you.'
+    state.message || 'Enter the 6-digit SMS OTP sent to your registered mobile number.'
   );
   const [error, setError] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [cooldown, setCooldown] = useState<number>(0);
-  const [devOtpHint, setDevOtpHint] = useState<{ emailOtp?: string; phoneOtp?: string } | undefined>(
-    state.devPreviewOtp
+  const [otpSecondsLeft, setOtpSecondsLeft] = useState<number>(initialExpiry);
+  const [hasActiveOtp, setHasActiveOtp] = useState<boolean>(
+    Boolean(initialDevOtp || state.otpExpiresInSeconds !== undefined)
   );
+  const [devPhoneOtp, setDevPhoneOtp] = useState<string>(initialDevOtp);
 
   useEffect(() => {
     if (cooldown <= 0) return undefined;
@@ -41,160 +62,184 @@ const VerifyAccount: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [cooldown]);
 
-  const handleChannelSwitch = (nextChannel: 'EMAIL' | 'PHONE') => {
-    setChannel(nextChannel);
-    setError('');
-    if (nextChannel === 'EMAIL' && state.email) {
-      setIdentifier(state.email);
-    } else if (nextChannel === 'PHONE' && state.phone) {
-      setIdentifier(state.phone);
-    }
-  };
+  useEffect(() => {
+    if (!hasActiveOtp || otpSecondsLeft <= 0) return undefined;
+    const expiryTimer = window.setInterval(() => {
+      setOtpSecondsLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(expiryTimer);
+  }, [hasActiveOtp, otpSecondsLeft]);
+
+  const isExpired = hasActiveOtp && otpSecondsLeft <= 0;
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (!phone.trim()) {
+      const msg = 'Please enter your registered mobile number';
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (isExpired) {
+      const msg = 'OTP expired after 2 minutes. Please click Resend SMS OTP.';
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch('/api/auth/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          identifier: identifier.trim(),
+          identifier: phone.trim(),
           otp: otp.trim(),
-          channel,
+          channel: 'PHONE',
         }),
       });
       const data = await res.json();
       if (res.ok) {
-        toast.success(data.message || 'Verification successful! Please log in.');
-        navigate('/login', { state: { verifiedEmail: state.email || identifier } });
+        toast.success(data.message || 'Mobile number verified! Please log in.');
+        navigate('/login', {
+          state: {
+            verifiedPhone: phone.trim(),
+            verifiedEmail: state.email || '',
+          },
+        });
       } else {
-        const msg = data.message || 'Verification failed';
+        const msg = data.message || 'OTP verification failed';
         setError(msg);
         toast.error(msg);
       }
     } catch (err) {
       console.error('Verify OTP error:', err);
-      setError('Network or server error during verification');
+      const msg = 'Network or server error during verification';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
   };
 
   const handleResend = async () => {
-    if (cooldown > 0 || !identifier.trim()) return;
+    if (cooldown > 0) return;
+    if (!phone.trim()) {
+      toast.error('Enter your registered mobile number first.');
+      return;
+    }
+
     setError('');
     try {
       const res = await fetch('/api/auth/resend-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          identifier: identifier.trim(),
-          channel,
+          identifier: phone.trim(),
+          channel: 'PHONE',
         }),
       });
       const data = await res.json();
       if (res.ok) {
-        setStatusMessage(data.message || 'New OTP dispatched.');
+        const msg = data.message || 'New mobile OTP dispatched.';
+        setStatusMessage(msg);
         setCooldown(60);
+        setHasActiveOtp(true);
+        setOtpSecondsLeft(Number(data.otpExpiresInSeconds) || 120);
+        setOtp('');
+        toast.success(msg);
         if (data.devPreviewOtp) {
-          setDevOtpHint((prev) => ({
-            ...prev,
-            ...(channel === 'EMAIL'
-              ? { emailOtp: data.devPreviewOtp }
-              : { phoneOtp: data.devPreviewOtp }),
-          }));
+          setDevPhoneOtp(String(data.devPreviewOtp));
         }
       } else {
-        setError(data.message || 'Could not resend OTP');
+        const msg = data.message || 'Could not resend mobile OTP';
+        setError(msg);
+        toast.error(msg);
       }
     } catch (err) {
       console.error('Resend OTP error:', err);
-      setError('Network error while resending OTP');
+      const msg = 'Network error while resending OTP';
+      setError(msg);
+      toast.error(msg);
     }
   };
-
-  const activeDevOtp = channel === 'EMAIL' ? devOtpHint?.emailOtp : devOtpHint?.phoneOtp;
 
   return (
     <div className="auth-container">
       <form onSubmit={handleVerify} className="auth-form">
-        <h2>Verify Account (One-Time OTP)</h2>
-        <p style={{ color: '#a1a1aa', fontSize: '0.9rem', marginBottom: '12px' }}>
-          {statusMessage}
-        </p>
+        <h2>Verify Mobile OTP</h2>
+        <div className="auth-subtitle">{statusMessage}</div>
 
-        <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => handleChannelSwitch('EMAIL')}
-            style={{
-              flex: 1,
-              backgroundColor: channel === 'EMAIL' ? '#f97316' : '#27272a',
-              padding: '8px',
-            }}
-          >
-            Email OTP
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => handleChannelSwitch('PHONE')}
-            style={{
-              flex: 1,
-              backgroundColor: channel === 'PHONE' ? '#f97316' : '#27272a',
-              padding: '8px',
-            }}
-          >
-            Phone OTP
-          </button>
-        </div>
-
-        {activeDevOtp && (
-          <div
-            style={{
-              background: 'rgba(249, 115, 22, 0.12)',
-              border: '1px solid #f97316',
-              borderRadius: '6px',
-              padding: '8px 12px',
-              marginBottom: '12px',
-              fontSize: '0.85rem',
-              color: '#fdba74',
-            }}
-          >
-            Dev Preview OTP ({channel}): <strong>{activeDevOtp}</strong>
+        {phone && (
+          <div className="auth-success-banner">
+            <div>
+              <strong>OTP Sent To:</strong> {phone}
+            </div>
+            {hasActiveOtp && (
+              <div
+                style={{
+                  marginTop: '4px',
+                  fontSize: '0.84rem',
+                  color: isExpired ? '#fca5a5' : otpSecondsLeft <= 30 ? '#fcd34d' : '#6ee7b7',
+                }}
+              >
+                {isExpired
+                  ? 'OTP expired (2:00 limit reached). Please click Resend SMS OTP.'
+                  : `Expires in ${formatTimer(otpSecondsLeft)} (valid for 2 minutes)`}
+              </div>
+            )}
           </div>
         )}
 
-        {error && (
-          <p style={{ color: '#ef4444', marginBottom: '12px', fontSize: '0.9rem' }}>{error}</p>
+        {devPhoneOtp && !isExpired && (
+          <div className="dev-otp-banner">
+            <span>
+              Testing OTP (SMS): <strong>{devPhoneOtp}</strong>
+            </span>
+            <button
+              type="button"
+              className="dev-otp-fill-btn"
+              onClick={() => setOtp(devPhoneOtp)}
+            >
+              Auto-fill
+            </button>
+          </div>
         )}
 
+        {error && <div className="auth-error-banner">{error}</div>}
+
         <input
-          type={channel === 'EMAIL' ? 'email' : 'tel'}
-          placeholder={channel === 'EMAIL' ? 'Registered Email' : 'Registered Mobile Number'}
-          value={identifier}
-          onChange={(e) => setIdentifier(e.target.value)}
+          type="tel"
+          placeholder="Registered Mobile Number (e.g. 9876543210)"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
           required
         />
 
         <input
           type="text"
+          className="otp-input"
           inputMode="numeric"
           maxLength={6}
-          placeholder="Enter 6-digit OTP"
+          placeholder="••••••"
+          aria-label="6-digit Mobile OTP"
           value={otp}
           onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
           required
         />
 
-        <button type="submit" className="btn" disabled={loading || otp.length !== 6}>
-          {loading ? 'Verifying...' : 'Verify & Continue to Login'}
+        <button
+          type="submit"
+          className="btn"
+          style={{ width: '100%' }}
+          disabled={loading || otp.length !== 6 || isExpired}
+        >
+          {loading ? 'Verifying OTP...' : 'Verify Mobile & Continue'}
         </button>
 
-        <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'space-between' }}>
+        <div className="auth-links-row">
           <button
             type="button"
             onClick={handleResend}
@@ -205,9 +250,14 @@ const VerifyAccount: React.FC = () => {
               color: cooldown > 0 ? '#71717a' : '#f97316',
               cursor: cooldown > 0 ? 'not-allowed' : 'pointer',
               padding: 0,
+              fontWeight: 600,
             }}
           >
-            {cooldown > 0 ? `Resend OTP in ${cooldown}s` : 'Resend OTP'}
+            {cooldown > 0
+              ? `Resend OTP in ${cooldown}s`
+              : hasActiveOtp
+              ? 'Resend SMS OTP'
+              : 'Send / Resend SMS OTP'}
           </button>
           <Link to="/login" style={{ color: '#a1a1aa' }}>
             Back to Login

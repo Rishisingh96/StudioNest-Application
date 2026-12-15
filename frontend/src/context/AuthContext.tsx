@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 import { AuthUser } from '../types/domain.types';
+import { store } from '../redux/store';
+import { syncCartForUser } from '../redux/cartSlice';
 
 export interface AuthContextType {
   user: AuthUser | null;
@@ -27,12 +29,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setUser(userData);
     localStorage.setItem('userInfo', JSON.stringify(userData));
     localStorage.setItem('user', JSON.stringify(userData));
+    store.dispatch(syncCartForUser(userData._id || null));
   };
 
   const logout = () => {
     setUser(null);
     localStorage.removeItem('userInfo');
     localStorage.removeItem('user');
+    store.dispatch(syncCartForUser(null));
   };
 
   return (

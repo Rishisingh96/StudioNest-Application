@@ -135,13 +135,26 @@ const Checkout: React.FC = () => {
 
     // 2. Persist Studio Service Orders
     for (const sItem of studioItems) {
+      const studioPayloadWithMeta = {
+        ...sItem.studioPayload,
+        specifications: {
+          ...(sItem.studioPayload?.specifications || {}),
+          paymentId: paymentDetails.paymentId,
+          paymentMode: paymentDetails.mode,
+          ...(paymentDetails.razorpayOrderId
+            ? { razorpayOrderId: paymentDetails.razorpayOrderId }
+            : {}),
+          address,
+        },
+      };
+
       const res = await fetch('/api/orders/document', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${user.token}`,
         },
-        body: JSON.stringify(sItem.studioPayload),
+        body: JSON.stringify(studioPayloadWithMeta),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -277,7 +290,9 @@ const Checkout: React.FC = () => {
               mode: 'RAZORPAY',
             });
           } catch (innerErr: any) {
-            setError(innerErr.message || 'Payment verification failed');
+            const msg = innerErr.message || 'Payment verification failed';
+            setError(msg);
+            toast.error(msg);
           } finally {
             setProcessing(false);
           }
@@ -288,14 +303,18 @@ const Checkout: React.FC = () => {
       });
 
       rzp.on('payment.failed', (failure: any) => {
-        setError(failure?.error?.description || 'Payment failed or cancelled');
+        const msg = failure?.error?.description || 'Payment failed or cancelled';
+        setError(msg);
+        toast.error(msg);
         setProcessing(false);
       });
 
       rzp.open();
     } catch (err: any) {
       console.error('Checkout error:', err);
-      setError(err.message || 'Checkout error');
+      const msg = err.message || 'Checkout error';
+      setError(msg);
+      toast.error(msg);
       setProcessing(false);
     }
   };

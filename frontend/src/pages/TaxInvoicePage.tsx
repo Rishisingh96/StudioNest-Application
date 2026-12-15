@@ -55,7 +55,13 @@ const TaxInvoicePage: React.FC = () => {
   const sgst = cgst;
   const orderIdStr = String(order._id || order.id);
   const invoiceNo = `SN-${orderKind.toUpperCase()}-${orderIdStr.slice(0, 8).toUpperCase()}`;
-  const isCOD = String(order.paymentId || '').startsWith('COD_');
+  const resolvedPaymentId = String(
+    order.paymentId || order.specifications?.paymentId || ''
+  );
+  const resolvedAddress = order.address || order.specifications?.address;
+  const isCOD =
+    resolvedPaymentId.startsWith('COD_') ||
+    order.specifications?.paymentMode === 'COD';
 
   const lineItems: Array<{ description: string; qty: number; rate: number; total: number }> = [];
   if (orderKind === 'shop' && Array.isArray(order.items)) {
@@ -150,14 +156,14 @@ const TaxInvoicePage: React.FC = () => {
               Billed To
             </h4>
             <p style={{ margin: '2px 0', fontWeight: 'bold' }}>
-              {order.user?.name || order.address?.fullName || user?.name}
+              {order.user?.name || resolvedAddress?.fullName || user?.name}
             </p>
             <p style={{ margin: '2px 0', fontSize: '0.9rem', color: '#3f3f46' }}>
               {order.user?.email || user?.email}
             </p>
-            {order.address && (
+            {resolvedAddress && (
               <p style={{ margin: '4px 0', fontSize: '0.88rem', color: '#52525b' }}>
-                {order.address.street}, {order.address.city} - {order.address.postalCode}, {order.address.country}
+                {resolvedAddress.street}, {resolvedAddress.city} - {resolvedAddress.postalCode}, {resolvedAddress.country}
               </p>
             )}
           </div>
@@ -171,9 +177,9 @@ const TaxInvoicePage: React.FC = () => {
                 {isCOD ? 'Cash on Delivery (Due on Delivery)' : 'PAID'}
               </span>
             </p>
-            {order.paymentId && (
+            {resolvedPaymentId && (
               <p style={{ margin: '2px 0', fontSize: '0.85rem', color: '#52525b' }}>
-                <strong>Transaction Ref:</strong> {order.paymentId}
+                <strong>Transaction Ref:</strong> {resolvedPaymentId}
               </p>
             )}
           </div>

@@ -1,21 +1,28 @@
 import React, { useState } from 'react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
+import PasswordInput from '../components/PasswordInput';
 import '../styles/auth.css';
 
 interface LoginLocationState {
+  verifiedPhone?: string;
   verifiedEmail?: string;
 }
 
 const Login: React.FC = () => {
   const location = useLocation();
   const state = (location.state as LoginLocationState) || {};
-  const [identifier, setIdentifier] = useState<string>(state.verifiedEmail || '');
+  const [identifier, setIdentifier] = useState<string>(
+    state.verifiedPhone || state.verifiedEmail || ''
+  );
   const [password, setPassword] = useState<string>('');
   const [error, setError] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const { login } = useAuth();
   const navigate = useNavigate();
+
+  const isVerifiedRedirect = Boolean(state.verifiedPhone || state.verifiedEmail);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,21 +37,29 @@ const Login: React.FC = () => {
       const data = await res.json();
       if (res.ok) {
         login(data);
+        toast.success(`Welcome back, ${data.name}!`);
         navigate('/');
       } else if (res.status === 403 && data.requiresVerification) {
+        toast.warning(data.message || 'Please verify your mobile OTP before logging in.');
         navigate('/verify-account', {
           state: {
             email: data.email,
-            phone: data.phone,
+            phone: data.phone || (!identifier.includes('@') ? identifier.trim() : ''),
+            devPreviewOtp: data.devPreviewOtp,
+            otpExpiresInSeconds: data.otpExpiresInSeconds,
             message: data.message,
           },
         });
       } else {
-        setError(data.message || 'Login failed');
+        const msg = data.message || 'Login failed';
+        setError(msg);
+        toast.error(msg);
       }
     } catch (err) {
       console.error('Login error:', err);
-      setError('Network or server error during login');
+      const msg = 'Network or server error during login';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -54,39 +69,46 @@ const Login: React.FC = () => {
     <div className="auth-container">
       <form onSubmit={handleSubmit} className="auth-form">
         <h2>Login</h2>
-        {state.verifiedEmail && (
-          <p style={{ color: '#10b981', marginBottom: '10px', fontSize: '0.9rem' }}>
-            Account verified! Please sign in below.
-          </p>
+        <div className="auth-subtitle">Sign in using your registered mobile number or email.</div>
+
+        {isVerifiedRedirect && (
+          <div className="auth-success-banner">
+            Mobile number verified! Please sign in below.
+          </div>
         )}
-        {error && (
-          <p style={{ color: '#ef4444', marginBottom: '12px', fontSize: '0.9rem' }}>{error}</p>
-        )}
+
+        {error && <div className="auth-error-banner">{error}</div>}
+
         <input
           type="text"
-          placeholder="Email or Mobile Number"
+          placeholder="Mobile Number or Email"
           value={identifier}
           onChange={(e) => setIdentifier(e.target.value)}
+          autoComplete="username"
           required
         />
-        <input
-          type="password"
+
+        <PasswordInput
           placeholder="Password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={setPassword}
+          autoComplete="current-password"
           required
         />
-        <button type="submit" className="btn" disabled={loading}>
+
+        <button type="submit" className="btn" style={{ width: '100%' }} disabled={loading}>
           {loading ? 'Signing In...' : 'Login'}
         </button>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px', fontSize: '0.9rem' }}>
+
+        <div className="auth-links-row">
           <Link to="/forgot-password" style={{ color: '#f97316' }}>
             Forgot Password?
           </Link>
           <Link to="/verify-account" style={{ color: '#a1a1aa' }}>
-            Verify OTP
+            Verify Mobile OTP
           </Link>
         </div>
+
         <p>
           Don't have an account? <Link to="/register">Register</Link>
         </p>

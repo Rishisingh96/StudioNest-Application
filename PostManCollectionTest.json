@@ -1,0 +1,1384 @@
+{
+  "info": {
+    "_postman_id": "8e4d7a10-6f3b-4c2e-9a11-studionest2026",
+    "name": "StudioNest E-Commerce & Studio API Suite 🚀",
+    "description": "Complete folder-wise Postman v2.1 collection for StudioNest (PostgreSQL + Prisma + Express 5 + Razorpay + Phone OTP).\n\n⚡ Built-in Shortcuts:\n- Automatic unique email/phone generation on Register.\n- Auto-capture of Dev Testing OTP (`otpCode`, `resetOtp`), `userToken`, `adminToken`, `productId`, `orderId`, `studioOrderId`, `albumId`, `albumOrderId`, and `razorpayOrderId`.\n- Pre-configured Bearer Auth per request (Customer vs Admin).\n- Built-in `pm.test` assertions ready for Postman Collection Runner.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000", "type": "string" },
+    { "key": "userToken", "value": "", "type": "string" },
+    { "key": "adminToken", "value": "", "type": "string" },
+    { "key": "userId", "value": "", "type": "string" },
+    { "key": "testName", "value": "Postman Tester", "type": "string" },
+    { "key": "testEmail", "value": "postman_user@studionest.test", "type": "string" },
+    { "key": "testPhone", "value": "9876543210", "type": "string" },
+    { "key": "testPassword", "value": "Password@123", "type": "string" },
+    { "key": "adminEmail", "value": "admin@rishi.com", "type": "string" },
+    { "key": "adminPassword", "value": "REPLACE_WITH_ADMIN_PASSWORD", "type": "string" },
+    { "key": "otpCode", "value": "", "type": "string" },
+    { "key": "resetOtp", "value": "", "type": "string" },
+    { "key": "productId", "value": "", "type": "string" },
+    { "key": "createdProductId", "value": "", "type": "string" },
+    { "key": "razorpayOrderId", "value": "", "type": "string" },
+    { "key": "orderId", "value": "", "type": "string" },
+    { "key": "studioOrderId", "value": "", "type": "string" },
+    { "key": "albumId", "value": "", "type": "string" },
+    { "key": "albumType", "value": "karizma", "type": "string" },
+    { "key": "createdAlbumId", "value": "", "type": "string" },
+    { "key": "albumOrderId", "value": "", "type": "string" },
+    { "key": "uploadedAlbumFilename", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "🏥 Health & System",
+      "description": "Quick server and Razorpay payment gateway diagnostics.",
+      "item": [
+        {
+          "name": "💚 API Server Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Server is alive (200)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": ["{{baseUrl}}"],
+              "path": [""]
+            }
+          }
+        },
+        {
+          "name": "💳 Razorpay Gateway Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Razorpay authenticated (200)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.ok).to.eql(true);",
+                  "    pm.expect(data.authenticated).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payment/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payment", "health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "🔐 1. Auth & Mobile OTP (Auto-Token)",
+      "description": "Run in order: Register -> Verify Mobile OTP -> Login Customer (token auto-saved!).",
+      "item": [
+        {
+          "name": "📝 1.1 Register Customer (Auto OTP & Unique Email/Phone)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stamp = Date.now().toString();",
+                  "const uniquePhone = '98' + stamp.slice(-8);",
+                  "const uniqueEmail = `pm_user_${stamp}@studionest.test`;",
+                  "pm.collectionVariables.set('testPhone', uniquePhone);",
+                  "pm.collectionVariables.set('testEmail', uniqueEmail);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Registered (201) & No JWT auto-login', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.token).to.be.undefined;",
+                  "    pm.expect(data.requiresVerification).to.eql(true);",
+                  "    if (data.devPreviewOtp && data.devPreviewOtp.phoneOtp) {",
+                  "        pm.collectionVariables.set('otpCode', data.devPreviewOtp.phoneOtp);",
+                  "        console.log('Saved dev OTP:', data.devPreviewOtp.phoneOtp);",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{testName}}\",\n  \"email\": \"{{testEmail}}\",\n  \"phone\": \"{{testPhone}}\",\n  \"password\": \"{{testPassword}}\",\n  \"confirmPassword\": \"{{testPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "🔁 1.2 Resend Mobile OTP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Resend OTP response', function () {",
+                  "    const data = pm.response.json();",
+                  "    if (pm.response.code === 200 && data.devPreviewOtp) {",
+                  "        pm.collectionVariables.set('otpCode', String(data.devPreviewOtp));",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identifier\": \"{{testPhone}}\",\n  \"channel\": \"PHONE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/resend-otp",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "resend-otp"]
+            }
+          }
+        },
+        {
+          "name": "✅ 1.3 Verify Mobile OTP (Uses {{otpCode}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Mobile OTP verified (200)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.isPhoneVerified).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identifier\": \"{{testPhone}}\",\n  \"otp\": \"{{otpCode}}\",\n  \"channel\": \"PHONE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/verify-otp",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "verify-otp"]
+            }
+          }
+        },
+        {
+          "name": "🔑 1.4 Login Customer (Auto-Saves userToken)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Customer login succeeded (200)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.token).to.be.a('string');",
+                  "    pm.collectionVariables.set('userToken', data.token);",
+                  "    if (data._id) pm.collectionVariables.set('userId', data._id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identifier\": \"{{testPhone}}\",\n  \"password\": \"{{testPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "🛡️ 1.5 Login Admin (Auto-Saves adminToken)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin login succeeded (200)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.role).to.eql('admin');",
+                  "    pm.collectionVariables.set('adminToken', data.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identifier\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "❓ 1.6 Forgot Password (Send Reset OTP)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Reset OTP requested (200)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const data = pm.response.json();",
+                  "    if (data.devPreviewOtp) {",
+                  "        pm.collectionVariables.set('resetOtp', String(data.devPreviewOtp));",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identifier\": \"{{testPhone}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/forgot-password",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "forgot-password"]
+            }
+          }
+        },
+        {
+          "name": "🔒 1.7 Reset Password with OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identifier\": \"{{testPhone}}\",\n  \"otp\": \"{{resetOtp}}\",\n  \"newPassword\": \"{{testPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/reset-password",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "reset-password"]
+            }
+          }
+        },
+        {
+          "name": "📱 1.8 Request Phone Verification (Authenticated)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json();",
+                  "if (pm.response.code === 200 && data.devPreviewOtp) {",
+                  "    pm.collectionVariables.set('otpCode', String(data.devPreviewOtp));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{testPhone}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/verify-phone/request",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "verify-phone", "request"]
+            }
+          }
+        },
+        {
+          "name": "👥 1.9 Admin: Get All Users",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/users",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "users"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "🛍️ 2. Products & Reviews",
+      "description": "Shop catalog browsing, customer reviews, and Admin product CRUD.",
+      "item": [
+        {
+          "name": "📦 2.1 Get All Products (Auto-Saves productId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Products fetched (200)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const list = pm.response.json();",
+                  "    pm.expect(list).to.be.an('array');",
+                  "    if (list.length > 0) {",
+                  "        const firstInStock = list.find(p => Number(p.stock) > 0) || list[0];",
+                  "        pm.collectionVariables.set('productId', firstInStock._id || firstInStock.id);",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            }
+          }
+        },
+        {
+          "name": "🔍 2.2 Get Product By ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{productId}}"]
+            }
+          }
+        },
+        {
+          "name": "⭐ 2.3 Add / Update Product Review",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Excellent print & frame build quality!\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}/reviews",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{productId}}", "reviews"]
+            }
+          }
+        },
+        {
+          "name": "➕ 2.4 Admin: Create Product (Auto-Saves createdProductId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const p = pm.response.json();",
+                  "    pm.collectionVariables.set('createdProductId', p._id || p.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "name", "value": "Postman Test Wooden Frame", "type": "text" },
+                { "key": "description", "value": "Created from Postman test suite", "type": "text" },
+                { "key": "price", "value": "499", "type": "text" },
+                { "key": "category", "value": "Frames", "type": "text" },
+                { "key": "stock", "value": "25", "type": "text" },
+                { "key": "imageUrl", "value": "/dp.png", "type": "text" },
+                { "key": "image", "type": "file", "disabled": true, "description": "Optional image file upload" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products"]
+            }
+          }
+        },
+        {
+          "name": "✏️ 2.5 Admin: Update Product",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Updated Wooden Frame\",\n  \"price\": 549,\n  \"stock\": 30\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{createdProductId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{createdProductId}}"]
+            }
+          }
+        },
+        {
+          "name": "🗑️ 2.6 Admin: Delete Product",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{createdProductId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "products", "{{createdProductId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "💳 3. Razorpay Payments",
+      "description": "Razorpay live health test, order creation, and HMAC signature verification.",
+      "item": [
+        {
+          "name": "💳 3.1 Razorpay Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/payment/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payment", "health"]
+            }
+          }
+        },
+        {
+          "name": "🧾 3.2 Create Razorpay Order (Auto-Saves razorpayOrderId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    if (data.id) pm.collectionVariables.set('razorpayOrderId', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"qty\": 1\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payment/order",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payment", "order"]
+            }
+          }
+        },
+        {
+          "name": "🔐 3.3 Verify Razorpay Payment Signature",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"razorpay_order_id\": \"{{razorpayOrderId}}\",\n  \"razorpay_payment_id\": \"pay_replace_with_checkout_payment_id\",\n  \"razorpay_signature\": \"replace_with_hmac_sha256_signature\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/payment/verify",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "payment", "verify"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "📦 4. Shop Orders & Invoices",
+      "description": "Shop checkout (COD/Razorpay), my orders, invoice details, cancellation, and Admin fulfillment.",
+      "item": [
+        {
+          "name": "🛒 4.1 Place COD Shop Order (Auto-Saves orderId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const data = pm.response.json();",
+                  "    pm.collectionVariables.set('orderId', data._id || data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"name\": \"Studio Product\",\n      \"price\": 100,\n      \"qty\": 1\n    }\n  ],\n  \"address\": {\n    \"fullName\": \"{{testName}}\",\n    \"street\": \"42 MG Road\",\n    \"city\": \"Bengaluru\",\n    \"postalCode\": \"560001\",\n    \"country\": \"India\"\n  },\n  \"paymentId\": \"COD_{{$timestamp}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            }
+          }
+        },
+        {
+          "name": "📜 4.2 Get My Shop Orders",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/myorders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "myorders"]
+            }
+          }
+        },
+        {
+          "name": "🧾 4.3 Get Shop Order By ID (Tracking & Invoice)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "{{orderId}}"]
+            }
+          }
+        },
+        {
+          "name": "❌ 4.4 Cancel Pending Shop Order",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "{{orderId}}", "cancel"]
+            }
+          }
+        },
+        {
+          "name": "📋 4.5 Admin: Get All Shop Orders",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders"]
+            }
+          }
+        },
+        {
+          "name": "🚚 4.6 Admin: Update Shop Order Status",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"shipped\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "{{orderId}}", "status"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "🖨️ 5. Studio Printing Services",
+      "description": "Notes printing, photocopy, photo printing, custom mugs/t-shirts/banners, PDF page calculation, and Admin studio order updates.",
+      "item": [
+        {
+          "name": "📄 5.1 Upload & Calculate PDF/Image Pages",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "files", "type": "file", "description": "Select PDF, JPG, or PNG files (field name: files)" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/document/calculate-pages",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "document", "calculate-pages"]
+            }
+          }
+        },
+        {
+          "name": "📤 5.2 Upload & Calculate Pages (/api/upload Alias)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "files", "type": "file", "description": "Select PDF, JPG, or PNG files" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/upload/calculate-pages",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "upload", "calculate-pages"]
+            }
+          }
+        },
+        {
+          "name": "📝 5.3 Create Notes Printing Order (Auto-Saves studioOrderId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const data = pm.response.json();",
+                  "    const id = (data.order && data.order.id) || data._id;",
+                  "    if (id) pm.collectionVariables.set('studioOrderId', id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"serviceType\": \"notes-printing\",\n  \"printType\": \"bw\",\n  \"totalPages\": 40,\n  \"quantity\": 2,\n  \"totalPrice\": 80,\n  \"files\": [\n    {\n      \"originalName\": \"chapter1_notes.pdf\",\n      \"size\": 245760,\n      \"mimetype\": \"application/pdf\",\n      \"pages\": 40\n    }\n  ],\n  \"specifications\": {\n    \"binding\": \"Spiral\",\n    \"doubleSided\": true\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/document",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "document"]
+            }
+          }
+        },
+        {
+          "name": "☕ 5.4 Create Custom Studio Order (Custom Mug)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"serviceType\": \"custom-mug\",\n  \"quantity\": 2,\n  \"totalPrice\": 498,\n  \"specifications\": {\n    \"variant\": \"Magic Color-Changing Mug\",\n    \"notes\": \"Print StudioNest logo on front\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/document",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "document"]
+            }
+          }
+        },
+        {
+          "name": "📋 5.5 Get My Studio Orders",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/document",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "document"]
+            }
+          }
+        },
+        {
+          "name": "🔍 5.6 Get Studio Order By ID",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/document/{{studioOrderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "document", "{{studioOrderId}}"]
+            }
+          }
+        },
+        {
+          "name": "❌ 5.7 Cancel Pending Studio Order",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/document/{{studioOrderId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "document", "{{studioOrderId}}", "cancel"]
+            }
+          }
+        },
+        {
+          "name": "👑 5.8 Admin: Get All Studio Orders",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/document/admin",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "document", "admin"]
+            }
+          }
+        },
+        {
+          "name": "🔄 5.9 Admin: Update Studio Order Status",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"processing\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/document/{{studioOrderId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "orders", "document", "{{studioOrderId}}", "status"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "📸 6. Albums, Images & Album Orders",
+      "description": "Album templates, price calculation, image upload/delete, and protected album orders.",
+      "item": [
+        {
+          "name": "📚 6.1 Get All Albums (Auto-Saves albumId & albumType)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    const albums = Array.isArray(data) ? data : (data.data || []);",
+                  "    if (albums.length > 0) {",
+                  "        pm.collectionVariables.set('albumId', albums[0]._id || albums[0].id);",
+                  "        if (albums[0].albumType) pm.collectionVariables.set('albumType', albums[0].albumType);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/albums",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "albums"]
+            }
+          }
+        },
+        {
+          "name": "🔎 6.2 Get Album By ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/albums/{{albumId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "albums", "{{albumId}}"]
+            }
+          }
+        },
+        {
+          "name": "🧮 6.3 Calculate Album Price",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"albumId\": \"{{albumId}}\",\n  \"totalImages\": 24\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/albums/calculate",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "albums", "calculate"]
+            }
+          }
+        },
+        {
+          "name": "🧮 6.4 Calculate Album Price (JSON Route)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"albumId\": \"{{albumId}}\",\n  \"totalImages\": 16\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/album-json/calculate-json",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-json", "calculate-json"]
+            }
+          }
+        },
+        {
+          "name": "📐 6.5 Calculate Album by albumType (/api/order)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"albumType\": \"{{albumType}}\",\n  \"totalImages\": 20\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/order",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "order"]
+            }
+          }
+        },
+        {
+          "name": "⬆️ 6.6 Upload Album Images (Auto-Saves filename)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const res = pm.response.json();",
+                  "    const uploaded = res.data && res.data.uploadedFiles;",
+                  "    if (Array.isArray(uploaded) && uploaded.length > 0) {",
+                  "        pm.collectionVariables.set('uploadedAlbumFilename', uploaded[0].filename);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "images", "type": "file", "description": "Select JPEG/PNG/WebP images (field name: images)" }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/album-images/upload",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-images", "upload"]
+            }
+          }
+        },
+        {
+          "name": "🖼️ 6.7 List Uploaded Album Images",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/album-images",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-images"]
+            }
+          }
+        },
+        {
+          "name": "🗑️ 6.8 Delete Uploaded Album Image",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/album-images/{{uploadedAlbumFilename}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-images", "{{uploadedAlbumFilename}}"]
+            }
+          }
+        },
+        {
+          "name": "🛍️ 6.9 Create Album Order (Auto-Saves albumOrderId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const res = pm.response.json();",
+                  "    if (res.data) {",
+                  "        pm.collectionVariables.set('albumOrderId', res.data._id || res.data.id);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"albumId\": \"{{albumId}}\",\n  \"images\": [\n    \"/uploads/photo1.jpg\",\n    \"/uploads/photo2.jpg\",\n    \"/uploads/photo3.jpg\",\n    \"/uploads/photo4.jpg\",\n    \"/uploads/photo5.jpg\"\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/album-orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-orders"]
+            }
+          }
+        },
+        {
+          "name": "📦 6.10 Create Album Order (JSON Images Route)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"albumId\": \"{{albumId}}\",\n  \"images\": [\n    \"/uploads/wedding1.jpg\",\n    \"/uploads/wedding2.jpg\"\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/album-json/create-json",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-json", "create-json"]
+            }
+          }
+        },
+        {
+          "name": "📜 6.11 Get My Album Orders",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/album-orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-orders"]
+            }
+          }
+        },
+        {
+          "name": "🔍 6.12 Get Album Order By ID",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/album-orders/{{albumOrderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-orders", "{{albumOrderId}}"]
+            }
+          }
+        },
+        {
+          "name": "✏️ 6.13 Update Album Order",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"images\": [\n    \"/uploads/photo1.jpg\",\n    \"/uploads/photo2.jpg\",\n    \"/uploads/photo3.jpg\"\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/album-orders/{{albumOrderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-orders", "{{albumOrderId}}"]
+            }
+          }
+        },
+        {
+          "name": "🗑️ 6.14 Delete Album Order",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{userToken}}", "type": "string" }]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/album-orders/{{albumOrderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-orders", "{{albumOrderId}}"]
+            }
+          }
+        },
+        {
+          "name": "👑 6.15 Admin: Get All Album Orders",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/album-orders/admin/all",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "album-orders", "admin", "all"]
+            }
+          }
+        },
+        {
+          "name": "➕ 6.16 Admin: Create Album Template",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const album = pm.response.json();",
+                  "    pm.collectionVariables.set('createdAlbumId', album._id || album.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Royal Album\",\n  \"albumType\": \"postman-royal\",\n  \"description\": \"Premium wedding photobook template\",\n  \"imagesPerSheet\": 4,\n  \"pricePerSheet\": 150,\n  \"isRecommended\": true,\n  \"previewImages\": [\"/dp.png\"]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/albums",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "albums"]
+            }
+          }
+        },
+        {
+          "name": "✏️ 6.17 Admin: Update Album Template",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pricePerSheet\": 175\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/albums/{{createdAlbumId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "albums", "{{createdAlbumId}}"]
+            }
+          }
+        },
+        {
+          "name": "🗑️ 6.18 Admin: Delete Album Template",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/albums/{{createdAlbumId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "albums", "{{createdAlbumId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "📊 7. Analytics & 🤖 AI Chatbot",
+      "description": "Admin revenue/order analytics and Gemini AI customer assistant.",
+      "item": [
+        {
+          "name": "📈 7.1 Admin: Dashboard Analytics Stats",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/analytics",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "analytics"]
+            }
+          }
+        },
+        {
+          "name": "🤖 7.2 Chat with AI Assistant (/api/chat)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"What are your notes printing and album pricing options?\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/chat",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "chat"]
+            }
+          }
+        },
+        {
+          "name": "💬 7.3 Chat with AI Assistant (/api/chat/chat)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Tell me about wedding album sheets and custom mug printing.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/chat/chat",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "chat", "chat"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
