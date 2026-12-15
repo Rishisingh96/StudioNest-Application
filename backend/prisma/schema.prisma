@@ -39,6 +39,23 @@ enum StudioServiceType {
   PHOTOCOPY
   LAMINATION
   PHOTO_PRINTING
+  DIGITAL_RESTORATION
+  BANNER_POSTER
+  EVENT_MATERIALS
+  INVITATION_CARD
+  CUSTOM_MUG
+  TSHIRT_PRINTING
+}
+
+enum VerificationChannel {
+  EMAIL
+  PHONE
+}
+
+enum VerificationPurpose {
+  REGISTER_VERIFY
+  PHONE_VERIFY
+  PASSWORD_RESET
 }
 
 enum PrintType {
@@ -56,23 +73,46 @@ enum LaminationType {
 // -----------------------------------------------------------------------------
 
 model User {
-  id           String        @id @default(uuid())
-  name         String
-  email        String        @unique
-  password     String
-  role         Role          @default(CUSTOMER)
-  createdAt    DateTime      @default(now()) @map("created_at")
-  updatedAt    DateTime      @updatedAt @map("updated_at")
+  id                String             @id @default(uuid())
+  name              String
+  email             String             @unique
+  phone             String?            @unique
+  password          String
+  role              Role               @default(CUSTOMER)
+  isEmailVerified   Boolean            @default(false) @map("is_email_verified")
+  isPhoneVerified   Boolean            @default(false) @map("is_phone_verified")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
 
   // Relations
-  orders       Order[]
-  studioOrders StudioOrder[]
-  albumOrders  AlbumOrder[]
-  reviews      Review[]
+  orders            Order[]
+  studioOrders      StudioOrder[]
+  albumOrders       AlbumOrder[]
+  reviews           Review[]
+  verificationCodes VerificationCode[]
 
   @@index([email])
+  @@index([phone])
   @@index([role])
   @@map("users")
+}
+
+model VerificationCode {
+  id         String              @id @default(uuid())
+  userId     String              @map("user_id")
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel    VerificationChannel
+  purpose    VerificationPurpose
+  target     String
+  codeHash   String              @map("code_hash")
+  attempts   Int                 @default(0)
+  expiresAt  DateTime            @map("expires_at")
+  consumedAt DateTime?           @map("consumed_at")
+  createdAt  DateTime            @default(now()) @map("created_at")
+
+  @@index([userId, channel, purpose])
+  @@index([target, purpose])
+  @@map("verification_codes")
 }
 
 model Category {
@@ -122,6 +162,7 @@ model Order {
   totalAmount        Decimal     @map("total_amount") @db.Decimal(10, 2)
   status             OrderStatus @default(PENDING)
   paymentId          String?     @map("payment_id")
+  razorpayOrderId    String?     @unique @map("razorpay_order_id")
 
   // Flattened immutable shipping snapshot
   shippingFullName   String      @map("shipping_full_name")
@@ -167,6 +208,7 @@ model StudioOrder {
   quantity       Int               @default(0)
   laminationType LaminationType?   @map("lamination_type")
   totalPrice     Decimal           @map("total_price") @db.Decimal(10, 2)
+  specifications Json?
   status         StudioOrderStatus @default(PENDING)
   orderDateTime  DateTime          @default(now()) @map("order_date_time")
   createdAt      DateTime          @default(now()) @map("created_at")

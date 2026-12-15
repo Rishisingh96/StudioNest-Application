@@ -1,4 +1,5 @@
 import { ProcessedUploadedFileDTO, CalculatePagesResponseDTO } from './studio.dto';
+import { uploadBufferToCloudinary } from '../../utils/cloudinaryUpload';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const pdfParseModule = require('pdf-parse');
@@ -46,11 +47,25 @@ export class UploadService {
     for (const file of files) {
       const pageCount = await this.getPageCountForFile(file);
       totalPages += pageCount;
+
+      const isPdf = file.mimetype === 'application/pdf';
+      const cloudResult = await uploadBufferToCloudinary(
+        file.buffer,
+        'studio-documents',
+        isPdf ? 'raw' : 'image',
+        file.originalname
+      );
+
       uploadedFiles.push({
         originalName: file.originalname,
         pages: pageCount,
         size: file.size,
         mimetype: file.mimetype,
+        ...(cloudResult
+          ? isPdf
+            ? { pdfUrl: cloudResult.secureUrl, publicId: cloudResult.publicId }
+            : { imageUrl: cloudResult.secureUrl, publicId: cloudResult.publicId }
+          : {}),
       });
     }
 

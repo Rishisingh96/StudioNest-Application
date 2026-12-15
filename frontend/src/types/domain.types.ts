@@ -2,6 +2,9 @@ export interface User {
   _id: string;
   name: string;
   email: string;
+  phone?: string | null;
+  isEmailVerified?: boolean;
+  isPhoneVerified?: boolean;
   role: 'user' | 'admin';
   createdAt?: string;
   updatedAt?: string;
@@ -9,6 +12,16 @@ export interface User {
 
 export interface AuthUser extends User {
   token: string;
+}
+
+export interface ProductReview {
+  id?: string;
+  _id?: string;
+  userId?: string;
+  name: string;
+  rating: number;
+  comment: string;
+  createdAt?: string;
 }
 
 export interface Product {
@@ -21,12 +34,7 @@ export interface Product {
   imageUrl: string;
   ratings?: number;
   numReviews?: number;
-  reviews?: Array<{
-    name: string;
-    rating: number;
-    comment: string;
-    createdAt?: string;
-  }>;
+  reviews?: ProductReview[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -41,6 +49,7 @@ export interface CartItem {
 }
 
 export interface ShippingAddress {
+  fullName?: string;
   street: string;
   city: string;
   postalCode: string;
@@ -91,12 +100,23 @@ export interface StudioOrder {
   _id: string;
   id?: string;
   userId?: string | User;
-  serviceType: 'notes-printing' | 'photocopy' | 'lamination' | 'photo-printing';
+  serviceType:
+    | 'notes-printing'
+    | 'photocopy'
+    | 'lamination'
+    | 'photo-printing'
+    | 'digital-restoration'
+    | 'banner-poster'
+    | 'event-materials'
+    | 'invitation-card'
+    | 'custom-mug'
+    | 'tshirt-printing';
   printType?: 'bw' | 'color';
   totalPages?: number;
   quantity?: number;
   laminationType?: 'glossy' | 'matte';
   totalPrice: number;
+  specifications?: Record<string, any> | null;
   files?: StudioFileItem[];
   photos?: StudioPhotoItem[];
   status: 'pending' | 'processing' | 'completed' | 'cancelled';
@@ -142,9 +162,46 @@ export interface AlbumCalculationResult {
   isRecommended?: boolean;
 }
 
+export interface RecentAdminOrder {
+  id: string;
+  type: 'shop' | 'studio' | 'album';
+  customerName: string;
+  customerEmail: string;
+  summary: string;
+  totalAmount: number;
+  status: string;
+  createdAt: string;
+}
+
+export interface LowStockProduct {
+  id: string;
+  name: string;
+  category: string;
+  stock: number;
+  price: number;
+}
+
 export interface AdminStats {
   totalOrders: number;
+  totalShopOrders?: number;
+  totalStudioOrders?: number;
+  totalAlbumOrders?: number;
   totalProducts: number;
+  lowStockCount?: number;
   totalUsers: number;
+  verifiedUsers?: number;
   totalRevenue: number;
+  shopRevenue?: number;
+  studioRevenue?: number;
+  albumRevenue?: number;
+  statusCounts?: {
+    pending: number;
+    processing: number;
+    shipped: number;
+    delivered: number;
+    completed: number;
+    cancelled: number;
+  };
+  lowStockProducts?: LowStockProduct[];
+  recentOrders?: RecentAdminOrder[];
 }

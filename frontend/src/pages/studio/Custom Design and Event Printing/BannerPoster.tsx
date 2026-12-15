@@ -1,39 +1,23 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import '../../../styles/studio.css';
+import CustomStudioOrderForm from '../../../components/CustomStudioOrderForm';
 
-const BannerPoster: React.FC = () => {
-  const navigate = useNavigate();
-
-  return (
-    <div className="service-detail-container">
-      <div className="service-detail-header">
-        <button className="back-button" onClick={() => navigate('/studio/event-printing')}>
-          ← Back to Event Printing
-        </button>
-        <div className="service-detail-info">
-          <div className="service-detail-icon">
-            <span className="icon-emoji">🪧</span>
-          </div>
-          <div>
-            <h1 className="service-detail-title">Banners & Posters</h1>
-            <p className="service-detail-description">
-              High-resolution flex banners, standees, vinyl posters, and signage for events.
-            </p>
-          </div>
-        </div>
-      </div>
-      <div className="notes-printing-container" style={{ textAlign: 'center', padding: '50px 20px' }}>
-        <h3 style={{ marginBottom: '15px' }}>Custom Size Banners & Posters</h3>
-        <p style={{ color: '#a1a1aa', maxWidth: '500px', margin: '0 auto 25px auto' }}>
-          Please contact our studio desk or call us directly for large-format dimension specifications and material quotes.
-        </p>
-        <button onClick={() => navigate('/studio')} className="btn">
-          Explore Other Services
-        </button>
-      </div>
-    </div>
-  );
-};
+const BannerPoster: React.FC = () => (
+  <CustomStudioOrderForm
+    serviceType="banner-poster"
+    backPath="/studio/event-printing"
+    backLabel="Back to Event Printing"
+    icon="🪧"
+    title="Banners & Posters"
+    description="High-resolution flex banners, standees, vinyl posters, and signage for events."
+    variantLabel="Banner / Poster Format"
+    variants={[
+      { label: 'A2 Vinyl Poster (16.5 x 23.4 in)', unitPrice: 180 },
+      { label: 'Flex Banner (3 x 6 ft)', unitPrice: 350 },
+      { label: 'Roll-Up Standee (3 x 6 ft with Stand)', unitPrice: 1250 },
+      { label: 'Backdrop Flex (8 x 10 ft)', unitPrice: 1400 },
+    ]}
+    notesPlaceholder="Provide exact text, dimensions, grommet/eyelets preference, and event date..."
+  />
+);
 
 export default BannerPoster;

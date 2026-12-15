@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Request, Response, NextFunction } from 'express';
 import { sanitizeFilename, validatePathWithinDirectory } from '../../utils/security';
+import { uploadFileToCloudinary } from '../../utils/cloudinaryUpload';
 import { BadRequestError, NotFoundError } from '../../utils/appError';
 
 const uploadDir = path.resolve(process.cwd(), 'uploads/album-images');
@@ -19,14 +20,20 @@ export class AlbumImageController {
         return;
       }
 
-      const uploadedFiles = files.map((file) => ({
-        filename: file.filename,
-        originalName: file.originalname,
-        path: file.path,
-        size: file.size,
-        mimetype: file.mimetype,
-        url: `/uploads/album-images/${file.filename}`,
-      }));
+      const uploadedFiles = await Promise.all(
+        files.map(async (file) => {
+          const cloudResult = await uploadFileToCloudinary(file.path, 'album-images');
+          return {
+            filename: file.filename,
+            originalName: file.originalname,
+            path: cloudResult ? cloudResult.secureUrl : file.path,
+            size: file.size,
+            mimetype: file.mimetype,
+            url: cloudResult ? cloudResult.secureUrl : `/uploads/album-images/${file.filename}`,
+            publicId: cloudResult?.publicId,
+          };
+        })
+      );
 
       res.status(200).json({
         message: 'Images uploaded successfully',

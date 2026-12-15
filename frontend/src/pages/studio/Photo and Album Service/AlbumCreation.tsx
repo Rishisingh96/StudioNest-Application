@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { useAuth } from '../../../context/AuthContext';
+import { useAppDispatch } from '../../../hooks/useAppDispatch';
+import { addToCart } from '../../../redux/cartSlice';
 import '../../../styles/albumCreation.css';
 
 const MAX_IMAGES = 1000;
@@ -318,11 +322,14 @@ const AlbumPreviewCard: React.FC<AlbumPreviewCardProps> = ({
 
 const AlbumCreation: React.FC = () => {
   const navigate = useNavigate();
-  const [albums] = useState<AlbumConfig[]>(STATIC_ALBUMS);
+  const { user } = useAuth();
+  const dispatch = useAppDispatch();
+  const [albums, setAlbums] = useState<AlbumConfig[]>(STATIC_ALBUMS);
   const [selectedAlbum, setSelectedAlbum] = useState<AlbumConfig | null>(STATIC_ALBUMS[0] || null);
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFileItem[]>([]);
   const [dragging, setDragging] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [addedToCart, setAddedToCart] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [orderResult, setOrderResult] = useState<OrderResult | null>(null);
   const [previewModal, setPreviewModal] = useState<{
@@ -330,6 +337,33 @@ const AlbumCreation: React.FC = () => {
     currentIndex: number;
   }>({ album: null, currentIndex: 0 });
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const loadAlbums = async () => {
+      try {
+        const res = await fetch('/api/albums');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          const normalized: AlbumConfig[] = data.map((a: any) => ({
+            _id: a._id || a.id,
+            id: a._id || a.id,
+            name: a.name,
+            albumType: a.albumType,
+            images: Array.isArray(a.previewImages) ? a.previewImages : [],
+            previewImages: Array.isArray(a.previewImages) ? a.previewImages : [],
+            imagesPerSheet: Number(a.imagesPerSheet),
+            pricePerSheet: Number(a.pricePerSheet),
+          }));
+          setAlbums(normalized);
+          setSelectedAlbum(normalized[0] || null);
+        }
+      } catch {
+        // Fallback silently to STATIC_ALBUMS
+      }
+    };
+    loadAlbums();
+  }, []);
 
   useEffect(() => () => {
     uploadedFiles.forEach((file) => {
@@ -401,6 +435,11 @@ const AlbumCreation: React.FC = () => {
   }, [selectedAlbum, uploadedFiles.length]);
 
   const placeOrder = async () => {
+    if (!user) {
+      toast.error('Please login first to place your album order');
+      navigate('/login');
+      return;
+    }
     if (!selectedAlbum) {
       setError('Please select an album.');
       return;
@@ -414,23 +453,63 @@ const AlbumCreation: React.FC = () => {
       setSubmitting(true);
       setError('');
       setOrderResult(null);
-      const payload = {
-        albumType: selectedAlbum.name,
-        totalImages: calculation.totalImages,
-        sheets: calculation.sheets,
-        totalPrice: calculation.totalPrice,
-      };
-      const response = await fetch('/api/order', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+
+      // 1. Upload album images to Cloudinary/backend
+      const formData = new FormData();
+      uploadedFiles.forEach((item) => {
+        formData.append('images', item.file);
       });
 
-      const responseData = await response.json();
-      if (!response.ok) {
-        throw new Error(responseData.message || 'Failed to place order.');
+      const uploadRes = await fetch('/api/album-images/upload', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: formData,
+      });
+
+      const uploadData = await uploadRes.json().catch(() => ({}));
+      if (!uploadRes.ok) {
+        throw new Error(uploadData.message || 'Failed to upload album photos.');
       }
-      setOrderResult(responseData);
+
+      const imageUrls: string[] = Array.isArray(uploadData?.data?.uploadedFiles)
+        ? uploadData.data.uploadedFiles.map((f: any) => f.url || f.path)
+        : uploadedFiles.map((f) => f.file.name);
+
+      // 2. Persist real AlbumOrder in PostgreSQL
+      const orderRes = await fetch('/api/album-orders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          albumId: selectedAlbum.albumType || selectedAlbum._id,
+          images: imageUrls,
+          totalImages: calculation.totalImages,
+        }),
+      });
+
+      const orderJson = await orderRes.json().catch(() => ({}));
+      if (!orderRes.ok) {
+        throw new Error(orderJson.message || 'Failed to place album order.');
+      }
+
+      const saved = orderJson.data || orderJson;
+      const createdId = saved._id || saved.id;
+      setOrderResult({
+        albumType: selectedAlbum.name,
+        totalImages: saved.totalImages || calculation.totalImages,
+        sheets: saved.sheets || calculation.sheets,
+        totalPrice: Number(saved.totalPrice || calculation.totalPrice),
+        pricePerSheet: Number(saved.pricePerSheet || calculation.pricePerSheet),
+        imagesPerSheet: selectedAlbum.imagesPerSheet,
+      });
+      if (createdId) {
+        toast.success('Album order placed successfully!');
+        setTimeout(() => navigate(`/order/album/${createdId}`), 1000);
+      }
     } catch (requestError: any) {
       setError(requestError.message || 'Something went wrong while placing order.');
     } finally {
@@ -597,14 +676,104 @@ const AlbumCreation: React.FC = () => {
       ) : null}
 
       <section className="ac-footer-section">
-        <button
-          type="button"
-          onClick={placeOrder}
-          disabled={submitting || !calculation || calculation.totalImages === 0}
-          className="ac-place-order-btn"
-        >
-          {submitting ? 'Placing Order...' : 'Place Order'}
-        </button>
+        {addedToCart && (
+          <div
+            style={{
+              background: 'rgba(16, 185, 129, 0.12)',
+              border: '1px solid #10b981',
+              color: '#6ee7b7',
+              padding: '12px 16px',
+              borderRadius: '8px',
+              marginBottom: '14px',
+              display: 'inline-flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '16px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>✓ {selectedAlbum?.name} added to your Cart!</span>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '6px 14px', fontSize: '0.85rem' }}
+              onClick={() => navigate('/cart')}
+            >
+              Go to Cart →
+            </button>
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={async () => {
+              if (!selectedAlbum || !calculation || calculation.totalImages === 0) {
+                setError('Please select an album and upload images first.');
+                return;
+              }
+              let imageUrls = uploadedFiles.map((f) => f.file.name);
+              if (user) {
+                setSubmitting(true);
+                try {
+                  const fd = new FormData();
+                  uploadedFiles.forEach((item) => fd.append('images', item.file));
+                  const upRes = await fetch('/api/album-images/upload', {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${user.token}` },
+                    body: fd,
+                  });
+                  const upJson = await upRes.json().catch(() => ({}));
+                  if (upRes.ok && Array.isArray(upJson?.data?.uploadedFiles)) {
+                    imageUrls = upJson.data.uploadedFiles.map((f: any) => f.url || f.path);
+                  }
+                } finally {
+                  setSubmitting(false);
+                }
+              }
+              dispatch(
+                addToCart({
+                  productId: `album-${selectedAlbum._id}-${Date.now()}`,
+                  itemType: 'album',
+                  name: `${selectedAlbum.name} (${calculation.sheets} sheets)`,
+                  price: calculation.totalPrice,
+                  qty: 1,
+                  imageUrl: selectedAlbum.images?.[0] || '/StudioNestLogo.png',
+                  detailsText: `${calculation.totalImages} photos · ${calculation.sheets} sheets`,
+                  albumPayload: {
+                    albumId: selectedAlbum.albumType || selectedAlbum._id,
+                    albumName: selectedAlbum.name,
+                    images: imageUrls,
+                    totalImages: calculation.totalImages,
+                    sheets: calculation.sheets,
+                    pricePerSheet: calculation.pricePerSheet,
+                    totalPrice: calculation.totalPrice,
+                  },
+                })
+              );
+              setAddedToCart(true);
+              toast.success('Custom Album added to Cart!', {
+                description: `${selectedAlbum.name} (${calculation.sheets} sheets) — ₹${calculation.totalPrice}`,
+                action: {
+                  label: 'View Cart',
+                  onClick: () => navigate('/cart'),
+                },
+              });
+            }}
+            disabled={submitting || !calculation || calculation.totalImages === 0}
+            className="ac-place-order-btn"
+            style={{ background: '#3f3f46' }}
+          >
+            🛒 Add to Cart
+          </button>
+          <button
+            type="button"
+            onClick={placeOrder}
+            disabled={submitting || !calculation || calculation.totalImages === 0}
+            className="ac-place-order-btn"
+          >
+            {submitting ? 'Placing Order...' : '⚡ Place Order'}
+          </button>
+        </div>
         {orderResult ? (
           <div className="ac-success-box">
             Order calculation generated successfully: {orderResult.albumType} |{' '}

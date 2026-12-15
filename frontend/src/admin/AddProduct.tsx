@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 
 interface ProductFormData {
@@ -42,7 +43,7 @@ const AddProduct: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!image) {
-      alert('Please select an image');
+      toast.warning('Please select an image');
       return;
     }
 
@@ -64,10 +65,10 @@ const AddProduct: React.FC = () => {
       const responseData = await res.json();
 
       if (res.ok) {
-        alert('Product created successfully with Cloudinary Image URL!');
+        toast.success('Product created successfully with Cloudinary Image URL!');
         navigate('/shop');
       } else {
-        alert(responseData.message || 'Error creating product');
+        toast.error(responseData.message || 'Error creating product');
       }
     } catch (error) {
       console.error('Error creating product:', error);

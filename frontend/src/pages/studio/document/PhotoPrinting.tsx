@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '../../../context/AuthContext';
+import { useAppDispatch } from '../../../hooks/useAppDispatch';
+import { addToCart } from '../../../redux/cartSlice';
 import '../../../styles/studio.css';
 
 const MAX_TOTAL_IMAGES = 1000;
@@ -84,9 +87,11 @@ const INITIAL_SECTIONS: Section[] = [
 const PhotoPrinting: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const dispatch = useAppDispatch();
   const [sections, setSections] = useState<Section[]>(INITIAL_SECTIONS);
   const [uploading, setUploading] = useState<boolean>(false);
   const [orderPlaced, setOrderPlaced] = useState<boolean>(false);
+  const [addedToCart, setAddedToCart] = useState<boolean>(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const getPriceBySize = (size: string): number => {
@@ -163,7 +168,7 @@ const PhotoPrinting: React.FC = () => {
 
     const availableSlots = MAX_TOTAL_IMAGES - totalImagesCount;
     if (availableSlots <= 0) {
-      alert(`Maximum ${MAX_TOTAL_IMAGES} images allowed.`);
+      toast.warning(`Maximum ${MAX_TOTAL_IMAGES} images allowed.`);
       return;
     }
 
@@ -186,7 +191,7 @@ const PhotoPrinting: React.FC = () => {
     setErrors((prev) => ({ ...prev, [sectionIndex]: '', firstPhoto: '' }));
 
     if (selectedFiles.length > availableSlots) {
-      alert(`Only ${availableSlots} images were added due to 1000 image limit.`);
+      toast.warning(`Only ${availableSlots} images were added due to 1000 image limit.`);
     }
   };
 
@@ -205,7 +210,7 @@ const PhotoPrinting: React.FC = () => {
 
   const addPassportEntry = () => {
     if (totalImagesCount >= MAX_TOTAL_IMAGES) {
-      alert(`Maximum ${MAX_TOTAL_IMAGES} images allowed.`);
+      toast.warning(`Maximum ${MAX_TOTAL_IMAGES} images allowed.`);
       return;
     }
 
@@ -230,7 +235,7 @@ const PhotoPrinting: React.FC = () => {
     const isReplacingExisting = !!targetEntry?.file;
 
     if (!isReplacingExisting && totalImagesCount >= MAX_TOTAL_IMAGES) {
-      alert(`Maximum ${MAX_TOTAL_IMAGES} images allowed.`);
+      toast.warning(`Maximum ${MAX_TOTAL_IMAGES} images allowed.`);
       return;
     }
 
@@ -365,22 +370,96 @@ const PhotoPrinting: React.FC = () => {
     };
   };
 
+  const collectSelectedImageFiles = (): File[] => {
+    const collected: File[] = [];
+    sections.forEach((sec) => {
+      sec.passportPhotos.forEach((p) => {
+        if (p.file) collected.push(p.file);
+      });
+      sec.images.forEach((img) => {
+        if (img.file) collected.push(img.file);
+      });
+    });
+    return collected;
+  };
+
+  const uploadSelectedPhotos = async (token: string) => {
+    const filesToUpload = collectSelectedImageFiles();
+    if (filesToUpload.length === 0) return [];
+    const formData = new FormData();
+    filesToUpload.forEach((f) => formData.append('images', f));
+    const res = await fetch('/api/album-images/upload', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    });
+    if (!res.ok) return [];
+    const json = await res.json().catch(() => ({}));
+    return Array.isArray(json?.data?.uploadedFiles)
+      ? json.data.uploadedFiles.map((f: any) => ({
+          originalName: f.originalName,
+          filename: f.filename,
+          path: f.path,
+          size: f.size,
+          mimetype: f.mimetype,
+          imageUrl: f.url,
+          publicId: f.publicId,
+          pages: 1,
+        }))
+      : [];
+  };
+
+  const handleAddToCart = async () => {
+    if (!validateOrder()) {
+      toast.warning('Please complete required selections before adding to cart.');
+      return;
+    }
+    setUploading(true);
+    try {
+      const uploadedFiles = user ? await uploadSelectedPhotos(user.token) : [];
+      const payload = { ...buildPayload(), files: uploadedFiles };
+      dispatch(
+        addToCart({
+          productId: `studio-photo-printing-${Date.now()}`,
+          itemType: 'studio',
+          name: `Photo Printing (${totalImagesCount} photos)`,
+          price: finalTotal,
+          qty: 1,
+          imageUrl: '/StudioNestLogo.png',
+          detailsText: `${payload.photos.length} section(s) · ${totalImagesCount} image(s)`,
+          studioPayload: payload,
+        })
+      );
+      setAddedToCart(true);
+      toast.success('Photo Printing added to your Cart!', {
+        description: `${totalImagesCount} image(s) — ₹${finalTotal}`,
+        action: {
+          label: 'View Cart',
+          onClick: () => navigate('/cart'),
+        },
+      });
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const handleOrderNow = async () => {
     if (!user) {
-      alert('Please login to place an order');
+      toast.error('Please login to place an order');
       navigate('/login');
       return;
     }
 
     if (!validateOrder()) {
-      alert('Please complete required selections before ordering.');
+      toast.warning('Please complete required selections before ordering.');
       return;
     }
 
     setUploading(true);
-    const payload = buildPayload();
-
     try {
+      const uploadedFiles = await uploadSelectedPhotos(user.token);
+      const payload = { ...buildPayload(), files: uploadedFiles };
+
       const response = await fetch('/api/orders/document', {
         method: 'POST',
         headers: {
@@ -393,16 +472,18 @@ const PhotoPrinting: React.FC = () => {
       const data = await response.json().catch(() => ({}));
 
       if (response.ok) {
+        const orderId = data.order?.id || data.order?._id || data._id;
         setOrderPlaced(true);
+        toast.success('Photo Printing order placed successfully!');
         setTimeout(() => {
-          navigate('/studio/document');
-        }, 2000);
+          navigate(orderId ? `/order/studio/${orderId}` : '/profile');
+        }, 1200);
       } else {
-        alert(data.message || 'Order placement failed');
+        toast.error(data.message || 'Order placement failed');
       }
     } catch (error: any) {
       console.error('Error placing photo printing order:', error);
-      alert(error.message || 'Error placing order');
+      toast.error(error.message || 'Error placing order');
     } finally {
       setUploading(false);
     }
@@ -690,9 +771,48 @@ const PhotoPrinting: React.FC = () => {
               </div>
             </div>
 
-            <button className="order-btn" onClick={handleOrderNow} disabled={isOrderDisabled}>
-              {uploading ? 'Processing...' : 'Order Now'}
-            </button>
+            {addedToCart && (
+              <div
+                style={{
+                  background: 'rgba(16, 185, 129, 0.12)',
+                  border: '1px solid #10b981',
+                  color: '#6ee7b7',
+                  padding: '12px 16px',
+                  borderRadius: '8px',
+                  marginBottom: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                }}
+              >
+                <span>✓ Photo Printing added to your Cart ({totalImagesCount} images · ₹{finalTotal})</span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '6px 14px', fontSize: '0.85rem' }}
+                  onClick={() => navigate('/cart')}
+                >
+                  Go to Cart →
+                </button>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ background: '#3f3f46', flex: 1 }}
+                onClick={handleAddToCart}
+                disabled={isOrderDisabled}
+              >
+                🛒 Add to Cart
+              </button>
+              <button className="order-btn" style={{ flex: 1 }} onClick={handleOrderNow} disabled={isOrderDisabled}>
+                {uploading ? 'Processing...' : '⚡ Order Now'}
+              </button>
+            </div>
           </div>
         </div>
       )}

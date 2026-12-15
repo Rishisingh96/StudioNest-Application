@@ -8,17 +8,19 @@ export interface ApiResponse<T = any> {
 export interface PaymentOrderResponse {
   id: string;
   amount: number;
+  amount_paise: number;
   currency: string;
-  qr_code_url: string;
+  key_id: string;
   status: string;
   created_at: string;
 }
 
 export interface PaymentVerifyResponse {
   message: string;
+  verified: boolean;
   payment_id: string;
   order_id: string;
+  razorpay_signature: string;
   status: string;
-  amount: number;
   paid_at: string;
 }

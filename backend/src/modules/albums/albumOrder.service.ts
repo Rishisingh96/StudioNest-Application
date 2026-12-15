@@ -2,7 +2,7 @@ import { prisma } from '../../database/prisma';
 import { calculateSheetsAndPrice } from '../../utils/albumCalculation';
 import { NotFoundError, BadRequestError } from '../../utils/appError';
 import { CreateAlbumOrderDTO, UpdateAlbumOrderDTO } from './album.dto';
-import { OrderStatus } from '@prisma/client';
+import { StudioOrderStatus } from '@prisma/client';
 
 export interface FormattedAlbumOrder {
   _id: string;
@@ -48,7 +48,7 @@ const formatAlbumOrder = (order: any): FormattedAlbumOrder => {
     sheets: order.sheets,
     pricePerSheet: Number(order.pricePerSheet),
     totalPrice: Number(order.totalPrice),
-    status: order.status,
+    status: String(order.status || 'PENDING').toLowerCase(),
     user: formattedUser || undefined,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
@@ -66,9 +66,22 @@ export class AlbumOrderService {
       throw new BadRequestError('Album ID and images are required');
     }
 
-    const album = await prisma.album.findUnique({
+    let album = await prisma.album.findUnique({
       where: { id: albumId },
     });
+
+    // Support matching by albumType/name slug if UUID wasn't sent directly
+    if (!album) {
+      album = await prisma.album.findFirst({
+        where: {
+          OR: [
+            { albumType: { equals: albumId, mode: 'insensitive' } },
+            { name: { equals: albumId, mode: 'insensitive' } },
+          ],
+        },
+      });
+    }
+
     if (!album) {
       throw new NotFoundError('Album not found');
     }
@@ -83,13 +96,13 @@ export class AlbumOrderService {
     const albumOrder = await prisma.albumOrder.create({
       data: {
         userId,
-        albumId,
+        albumId: album.id,
         images,
         totalImages,
         sheets: calculation.sheets,
         pricePerSheet: calculation.pricePerSheet,
         totalPrice: calculation.totalPrice,
-        status: OrderStatus.PENDING,
+        status: StudioOrderStatus.PENDING,
       },
       include: {
         album: true,
@@ -139,8 +152,8 @@ export class AlbumOrderService {
 
     if (dto.status) {
       const upperStatus = dto.status.toUpperCase();
-      if (Object.values(OrderStatus).includes(upperStatus as OrderStatus)) {
-        updateData.status = upperStatus as OrderStatus;
+      if (Object.values(StudioOrderStatus).includes(upperStatus as StudioOrderStatus)) {
+        updateData.status = upperStatus as StudioOrderStatus;
       }
     }
 

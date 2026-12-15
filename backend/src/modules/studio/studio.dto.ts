@@ -5,6 +5,9 @@ export interface ProcessedUploadedFileDTO {
   pages: number;
   size: number;
   mimetype: string;
+  pdfUrl?: string;
+  imageUrl?: string;
+  publicId?: string;
 }
 
 export interface CalculatePagesResponseDTO {
@@ -33,8 +36,20 @@ export interface PhotoItemDTO {
   fileName?: string;
 }
 
+export type StudioServiceSlug =
+  | 'notes-printing'
+  | 'photocopy'
+  | 'lamination'
+  | 'photo-printing'
+  | 'digital-restoration'
+  | 'banner-poster'
+  | 'event-materials'
+  | 'invitation-card'
+  | 'custom-mug'
+  | 'tshirt-printing';
+
 export interface CreateStudioOrderDTO {
-  serviceType: 'notes-printing' | 'photocopy' | 'lamination' | 'photo-printing';
+  serviceType: StudioServiceSlug;
   totalPrice: number;
   printType?: string;
   totalPages?: number;
@@ -42,6 +57,7 @@ export interface CreateStudioOrderDTO {
   quantity?: number;
   laminationType?: string;
   photos?: PhotoItemDTO[];
+  specifications?: Record<string, unknown>;
 }
 
 export interface UpdateStudioOrderStatusDTO {

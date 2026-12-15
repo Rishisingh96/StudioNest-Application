@@ -1,10 +1,25 @@
 import { Request, Response, NextFunction } from 'express';
+import { Role } from '@prisma/client';
 import { AlbumOrderService } from './albumOrder.service';
 import { AlbumService } from './album.service';
 import { calculateSheetsAndPrice } from '../../utils/albumCalculation';
-import { UnauthorizedError, BadRequestError } from '../../utils/appError';
+import { UnauthorizedError, BadRequestError, ForbiddenError } from '../../utils/appError';
 
 export class AlbumOrderController {
+  private static assertOrderAccess(
+    orderUserId: string | null | undefined,
+    reqUser: Express.Request['user']
+  ): void {
+    if (!reqUser) {
+      throw new UnauthorizedError('User authentication required');
+    }
+    const isAdmin = reqUser.role === Role.ADMIN;
+    const isOwner = Boolean(orderUserId && orderUserId === reqUser.id);
+    if (!isAdmin && !isOwner) {
+      throw new ForbiddenError('You do not have permission to access this album order');
+    }
+  }
+
   static async createAlbumOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       if (!req.user) {
@@ -42,6 +57,7 @@ export class AlbumOrderController {
     try {
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
       const order = await AlbumOrderService.getOrderById(id);
+      AlbumOrderController.assertOrderAccess(order.userId, req.user);
       res.status(200).json({
         success: true,
         data: order,
@@ -54,7 +70,16 @@ export class AlbumOrderController {
   static async updateAlbumOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-      const order = await AlbumOrderService.updateOrder(id, req.body);
+      const existing = await AlbumOrderService.getOrderById(id);
+      AlbumOrderController.assertOrderAccess(existing.userId, req.user);
+
+      // Only admins may mutate order fulfillment status
+      const payload = { ...req.body };
+      if (payload.status !== undefined && req.user?.role !== Role.ADMIN) {
+        throw new ForbiddenError('Only admins can update album order status');
+      }
+
+      const order = await AlbumOrderService.updateOrder(id, payload);
       res.status(200).json({
         message: 'Album order updated successfully',
         success: true,
@@ -68,6 +93,9 @@ export class AlbumOrderController {
   static async deleteAlbumOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const existing = await AlbumOrderService.getOrderById(id);
+      AlbumOrderController.assertOrderAccess(existing.userId, req.user);
+
       await AlbumOrderService.deleteOrder(id);
       res.status(200).json({
         message: 'Album order deleted successfully',

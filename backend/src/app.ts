@@ -1,5 +1,6 @@
 import express, { Application, Request, Response } from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import path from 'path';
 import fs from 'fs';
 import { env } from './config/env';
@@ -20,6 +21,13 @@ import albumJsonRoutes from './modules/albums/albumJson.routes';
 import chatRoutes from './modules/chat/chat.routes';
 
 const app: Application = express();
+
+// Security HTTP headers
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
 
 // CORS configuration
 const allowedOrigins = [
@@ -53,11 +61,11 @@ app.use('/uploads', express.static(uploadsPath));
 // API Route Mounts (100% backward compatible)
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
+app.use('/api/orders/document', studioRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/upload', studioRoutes);
-app.use('/api/orders/document', studioRoutes);
 app.use('/api/albums', albumRoutes);
 app.use('/api/order', albumCheckoutRoutes);
 app.use('/api/album-orders', albumOrderRoutes);

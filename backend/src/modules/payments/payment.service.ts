@@ -1,69 +1,109 @@
+import crypto from 'crypto';
+import Razorpay from 'razorpay';
+import { prisma } from '../../database/prisma';
+import { env } from '../../config/env';
 import {
   CreatePaymentOrderDTO,
   PaymentOrderResponseDTO,
   VerifyPaymentDTO,
   VerifyPaymentResponseDTO,
-  CompletePaymentResponseDTO,
 } from './payment.dto';
-import { BadRequestError } from '../../utils/appError';
+import { BadRequestError, NotFoundError } from '../../utils/appError';
 
 export class PaymentService {
-  private static generateQRCode(amount: number, orderId: string): string {
-    const upiUri = encodeURIComponent(
-      `UPI://pay?pa=admin@rishi.com&pn=StudioNest&am=${amount}&cu=INR&tn=${orderId}`
-    );
-    return `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${upiUri}`;
+  private static getRazorpayClient(): Razorpay {
+    if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) {
+      throw new BadRequestError('Razorpay credentials are not configured on the server');
+    }
+    return new Razorpay({
+      key_id: env.RAZORPAY_KEY_ID,
+      key_secret: env.RAZORPAY_KEY_SECRET,
+    });
   }
 
-  static createPaymentOrder(dto: CreatePaymentOrderDTO): PaymentOrderResponseDTO {
-    const amount = Number(dto.amount);
-    if (isNaN(amount) || amount <= 0) {
+  static async createPaymentOrder(dto: CreatePaymentOrderDTO): Promise<PaymentOrderResponseDTO> {
+    let totalRupees = Number(dto.amount || 0);
+
+    // Compute authoritative amount from DB if line items are passed
+    if (Array.isArray(dto.items) && dto.items.length > 0) {
+      const productIds = Array.from(new Set(dto.items.map((item) => item.productId)));
+      const products = await prisma.product.findMany({
+        where: { id: { in: productIds } },
+      });
+      const productMap = new Map(products.map((p) => [p.id, p]));
+
+      totalRupees = 0;
+      for (const item of dto.items) {
+        const product = productMap.get(item.productId);
+        if (!product) {
+          throw new NotFoundError(`Product not found: ${item.productId}`);
+        }
+        const qty = Number(item.qty);
+        if (!Number.isInteger(qty) || qty <= 0) {
+          throw new BadRequestError('Invalid cart quantity');
+        }
+        if (product.stock < qty) {
+          throw new BadRequestError(`Insufficient stock for "${product.name}"`);
+        }
+        totalRupees += Number(product.price) * qty;
+      }
+    }
+
+    if (!Number.isFinite(totalRupees) || totalRupees <= 0) {
       throw new BadRequestError('Invalid payment amount');
     }
 
-    const orderId = 'ORDER_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
-    const qrCodeUrl = this.generateQRCode(amount, orderId);
+    const amountPaise = Math.round(totalRupees * 100);
+    const razorpay = this.getRazorpayClient();
+
+    const rzpOrder = await razorpay.orders.create({
+      amount: amountPaise,
+      currency: 'INR',
+      receipt: `sn_${Date.now()}`,
+    });
 
     return {
-      id: orderId,
-      amount,
-      currency: 'INR',
-      qr_code_url: qrCodeUrl,
-      status: 'pending',
+      id: rzpOrder.id,
+      amount: totalRupees,
+      amount_paise: Number(rzpOrder.amount),
+      currency: rzpOrder.currency || 'INR',
+      key_id: env.RAZORPAY_KEY_ID || '',
+      status: rzpOrder.status || 'created',
       created_at: new Date().toISOString(),
     };
   }
 
   static verifyPayment(dto: VerifyPaymentDTO): VerifyPaymentResponseDTO {
-    const { orderId, amount = 0 } = dto;
-    if (!orderId) {
-      throw new BadRequestError('orderId is required for verification');
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = dto;
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      throw new BadRequestError(
+        'razorpay_order_id, razorpay_payment_id, and razorpay_signature are required'
+      );
     }
 
-    const paymentId = 'PAY_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
-
-    return {
-      message: 'Payment verified successfully',
-      payment_id: paymentId,
-      order_id: orderId,
-      status: 'success',
-      amount: Number(amount),
-      paid_at: new Date().toISOString(),
-    };
-  }
-
-  static completePayment(orderId: string): CompletePaymentResponseDTO {
-    if (!orderId) {
-      throw new BadRequestError('orderId is required');
+    if (!env.RAZORPAY_KEY_SECRET) {
+      throw new BadRequestError('Razorpay key secret is not configured');
     }
 
-    const paymentId = 'PAY_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
+    const expectedSignature = crypto
+      .createHmac('sha256', env.RAZORPAY_KEY_SECRET)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+
+    const expectedBuf = Buffer.from(expectedSignature, 'hex');
+    const providedBuf = Buffer.from(razorpay_signature, 'hex');
+
+    if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+      throw new BadRequestError('Payment signature verification failed');
+    }
 
     return {
-      message: 'Payment completed successfully',
-      payment_id: paymentId,
-      order_id: orderId,
-      status: 'completed',
+      message: 'Payment signature verified successfully',
+      verified: true,
+      payment_id: razorpay_payment_id,
+      order_id: razorpay_order_id,
+      razorpay_signature,
+      status: 'paid',
       paid_at: new Date().toISOString(),
     };
   }

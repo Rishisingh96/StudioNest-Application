@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { Product } from '../types/domain.types';
 
@@ -20,21 +21,34 @@ const AdminProducts: React.FC = () => {
     fetchProducts();
   }, []);
 
-  const handleDelete = async (id: string) => {
+  const executeDelete = async (id: string) => {
     if (!user) return;
-    if (window.confirm('Are you strictly sure you want to delete this product?')) {
-      try {
-        const res = await fetch(`/api/products/${id}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${user.token}` },
-        });
-        if (res.ok) {
-          setProducts((prev) => prev.filter((p) => p._id !== id));
-        }
-      } catch (error) {
-        console.error('Error deleting product:', error);
+    try {
+      const res = await fetch(`/api/products/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${user.token}` },
+      });
+      if (res.ok) {
+        setProducts((prev) => prev.filter((p) => p._id !== id));
+        toast.success('Product deleted successfully');
+      } else {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.message || 'Could not delete product');
       }
+    } catch (error) {
+      console.error('Error deleting product:', error);
+      toast.error('Error deleting product');
     }
+  };
+
+  const handleDelete = (id: string) => {
+    if (!user) return;
+    toast.warning('Delete this product permanently?', {
+      action: {
+        label: 'Confirm Delete',
+        onClick: () => executeDelete(id),
+      },
+    });
   };
 
   const containerStyle: React.CSSProperties = {

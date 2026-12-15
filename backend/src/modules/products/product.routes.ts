@@ -16,4 +16,6 @@ router
   .put(protect, admin, uploadProductImage, ProductController.updateProduct)
   .delete(protect, admin, ProductController.deleteProduct);
 
+router.post('/:id/reviews', protect, ProductController.addReview);
+
 export default router;

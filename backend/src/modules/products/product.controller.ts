@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { ProductService } from './product.service';
+import { UnauthorizedError } from '../../utils/appError';
 
 export class ProductController {
   static async getProducts(_req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -47,6 +48,26 @@ export class ProductController {
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
       await ProductService.delete(id);
       res.status(200).json({ message: 'Product removed' });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async addReview(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('User authentication required');
+      }
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const { rating, comment } = req.body;
+      const product = await ProductService.createOrUpdateReview(
+        id,
+        req.user.id,
+        req.user.name,
+        Number(rating),
+        String(comment || '')
+      );
+      res.status(201).json(product);
     } catch (error) {
       next(error);
     }

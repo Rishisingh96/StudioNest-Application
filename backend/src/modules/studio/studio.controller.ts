@@ -55,12 +55,40 @@ export class StudioController {
       }
 
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-      const order = await StudioService.getStudioOrderByIdForUser(id, req.user._id.toString());
+      const isAdmin = req.user.role === 'ADMIN';
+      const order = await StudioService.getStudioOrderByIdForUser(
+        id,
+        req.user._id.toString(),
+        isAdmin
+      );
       if (!order) {
         throw new NotFoundError('Order not found');
       }
 
       res.status(200).json(order);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async cancelDocumentOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new UnauthorizedError('User authentication required');
+      }
+
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const isAdmin = req.user.role === 'ADMIN';
+      const order = await StudioService.cancelStudioOrder(
+        id,
+        req.user._id.toString(),
+        isAdmin
+      );
+
+      res.status(200).json({
+        message: 'Studio order cancelled successfully',
+        order,
+      });
     } catch (error) {
       next(error);
     }

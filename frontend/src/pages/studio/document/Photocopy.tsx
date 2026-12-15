@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '../../../context/AuthContext';
+import { useAppDispatch } from '../../../hooks/useAppDispatch';
+import { addToCart } from '../../../redux/cartSlice';
 import '../../../styles/studio.css';
 
 interface NormalizedFile {
@@ -13,6 +16,7 @@ interface NormalizedFile {
 const Photocopy: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const dispatch = useAppDispatch();
   const [files, setFiles] = useState<File[]>([]);
   const [uploadedFiles, setUploadedFiles] = useState<NormalizedFile[]>([]);
   const [quantity, setQuantity] = useState<number>(1);
@@ -20,6 +24,7 @@ const Photocopy: React.FC = () => {
   const [totalPages, setTotalPages] = useState<number>(0);
   const [totalPrice, setTotalPrice] = useState<number>(0);
   const [orderPlaced, setOrderPlaced] = useState<boolean>(false);
+  const [addedToCart, setAddedToCart] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
 
   const pricePerPage = {
@@ -98,7 +103,7 @@ const Photocopy: React.FC = () => {
       recalculateTotal(nextTotalPages, quantity, printType);
     } catch (error: any) {
       console.error('Error calculating pages:', error);
-      alert(error.message || 'Error processing files');
+      toast.error(error.message || 'Error processing files');
       setTotalPages(0);
       setTotalPrice(0);
       setUploadedFiles([]);
@@ -126,18 +131,18 @@ const Photocopy: React.FC = () => {
 
   const handleOrderNow = async () => {
     if (!user) {
-      alert('Please login to place an order');
+      toast.error('Please login to place an order');
       navigate('/login');
       return;
     }
 
     if (files.length === 0) {
-      alert('Please upload files first');
+      toast.warning('Please upload files first');
       return;
     }
 
     if (quantity < 1 || totalPages < 1) {
-      alert('Please provide valid quantity and files');
+      toast.warning('Please provide valid quantity and files');
       return;
     }
 
@@ -164,16 +169,18 @@ const Photocopy: React.FC = () => {
       const data = await response.json().catch(() => ({}));
 
       if (response.ok) {
+        const orderId = data.order?.id || data.order?._id || data._id;
         setOrderPlaced(true);
+        toast.success('Photocopy order placed successfully!');
         setTimeout(() => {
-          navigate('/studio/document');
-        }, 2000);
+          navigate(orderId ? `/order/studio/${orderId}` : '/profile');
+        }, 1200);
       } else {
-        alert(data.message || 'Order placement failed');
+        toast.error(data.message || 'Order placement failed');
       }
     } catch (error: any) {
       console.error('Error placing order:', error);
-      alert(error.message || 'Error placing order');
+      toast.error(error.message || 'Error placing order');
     } finally {
       setUploading(false);
     }
@@ -312,13 +319,80 @@ const Photocopy: React.FC = () => {
                 <strong>₹{totalPrice}</strong>
               </div>
             </div>
-            <button
-              className="order-btn"
-              onClick={handleOrderNow}
-              disabled={uploading || quantity < 1 || files.length === 0 || totalPages < 1}
-            >
-              {uploading ? 'Processing...' : 'Order Now'}
-            </button>
+            {addedToCart && (
+              <div
+                style={{
+                  background: 'rgba(16, 185, 129, 0.12)',
+                  border: '1px solid #10b981',
+                  color: '#6ee7b7',
+                  padding: '12px 16px',
+                  borderRadius: '8px',
+                  marginBottom: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                }}
+              >
+                <span>✓ Photocopy added to your Cart ({totalPages} pages × {quantity} copies · ₹{totalPrice})</span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '6px 14px', fontSize: '0.85rem' }}
+                  onClick={() => navigate('/cart')}
+                >
+                  Go to Cart →
+                </button>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ background: '#3f3f46', flex: 1 }}
+                onClick={() => {
+                  dispatch(
+                    addToCart({
+                      productId: `studio-photocopy-${Date.now()}`,
+                      itemType: 'studio',
+                      name: `Photocopy (${printType.toUpperCase()} · ${quantity} copies)`,
+                      price: totalPrice,
+                      qty: 1,
+                      imageUrl: '/StudioNestLogo.png',
+                      detailsText: `${totalPages} page(s) × ${quantity} copies · ${printType === 'bw' ? 'B&W' : 'Color'}`,
+                      studioPayload: {
+                        serviceType: 'photocopy',
+                        printType,
+                        quantity,
+                        totalPages,
+                        totalPrice,
+                        files: uploadedFiles,
+                      },
+                    })
+                  );
+                  setAddedToCart(true);
+                  toast.success('Photocopy added to Cart!', {
+                    description: `${totalPages} pages × ${quantity} copies — ₹${totalPrice}`,
+                    action: {
+                      label: 'View Cart',
+                      onClick: () => navigate('/cart'),
+                    },
+                  });
+                }}
+                disabled={uploading || quantity < 1 || files.length === 0 || totalPages < 1}
+              >
+                🛒 Add to Cart
+              </button>
+              <button
+                className="order-btn"
+                style={{ flex: 1 }}
+                onClick={handleOrderNow}
+                disabled={uploading || quantity < 1 || files.length === 0 || totalPages < 1}
+              >
+                {uploading ? 'Processing...' : '⚡ Order Now'}
+              </button>
+            </div>
           </div>
         </div>
       )}

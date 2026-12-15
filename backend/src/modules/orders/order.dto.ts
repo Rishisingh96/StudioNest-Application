@@ -18,9 +18,11 @@ export interface ShippingAddressDTO {
 
 export interface CreateOrderDTO {
   items: OrderItemDTO[];
-  totalAmount: number;
+  totalAmount?: number;
   address: ShippingAddressDTO;
   paymentId?: string;
+  razorpayOrderId?: string;
+  razorpaySignature?: string;
 }
 
 export interface UpdateOrderStatusDTO {

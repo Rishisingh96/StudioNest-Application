@@ -19,6 +19,13 @@ const envSchema = z.object({
   GMAIL_USER: z.string().optional(),
   GMAIL_PASS: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
+  OTP_SECRET: z.string().default('studionest_otp_hmac_secret_2026'),
+  SMS_PROVIDER: z.enum(['console', 'twilio', 'msg91']).default('console'),
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  TWILIO_FROM_NUMBER: z.string().optional(),
+  MSG91_AUTH_KEY: z.string().optional(),
+  MSG91_TEMPLATE_ID: z.string().optional(),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);

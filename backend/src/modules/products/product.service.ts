@@ -1,31 +1,54 @@
 import fs from 'fs';
-import { Product } from '@prisma/client';
+import { Product, Review } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
 import { prisma } from '../../database/prisma';
 import { CreateProductDTO, UpdateProductDTO } from './product.dto';
-import { NotFoundError } from '../../utils/appError';
+import { BadRequestError, NotFoundError } from '../../utils/appError';
 import cloudinary from '../../config/cloudinary';
 
-export type ProductWithIdAlias = Product & { _id: string };
+export type FormattedProduct = Omit<Product, 'price' | 'ratings'> & {
+  _id: string;
+  price: number;
+  ratings: number;
+  reviews?: Array<Review & { _id: string }>;
+};
 
 export class ProductService {
-  private static formatProduct(p: Product): ProductWithIdAlias {
+  private static formatProduct(
+    p: Product & { reviews?: Review[] }
+  ): FormattedProduct {
+    const { reviews, ...rest } = p;
     return {
-      ...p,
-      _id: p.id, // Backward compatibility alias for frontend
+      ...rest,
+      _id: p.id,
+      price: Number(p.price),
+      ratings: Number(p.ratings),
+      ...(reviews
+        ? {
+            reviews: reviews.map((r) => ({
+              ...r,
+              _id: r.id,
+            })),
+          }
+        : {}),
     };
   }
 
-  static async getAll(): Promise<ProductWithIdAlias[]> {
+  static async getAll(): Promise<FormattedProduct[]> {
     const products = await prisma.product.findMany({
       orderBy: { createdAt: 'desc' },
     });
-    return products.map(this.formatProduct);
+    return products.map((p) => this.formatProduct(p));
   }
 
-  static async getById(id: string): Promise<ProductWithIdAlias> {
+  static async getById(id: string): Promise<FormattedProduct> {
     const product = await prisma.product.findUnique({
       where: { id },
+      include: {
+        reviews: {
+          orderBy: { createdAt: 'desc' },
+        },
+      },
     });
     if (!product) {
       throw new NotFoundError('Product not found');
@@ -33,7 +56,7 @@ export class ProductService {
     return this.formatProduct(product);
   }
 
-  static async create(dto: CreateProductDTO, filePath?: string): Promise<ProductWithIdAlias> {
+  static async create(dto: CreateProductDTO, filePath?: string): Promise<FormattedProduct> {
     let imageUrl = dto.imageUrl || '';
 
     if (filePath) {
@@ -68,7 +91,7 @@ export class ProductService {
     id: string,
     dto: UpdateProductDTO,
     filePath?: string
-  ): Promise<ProductWithIdAlias> {
+  ): Promise<FormattedProduct> {
     const existing = await prisma.product.findUnique({ where: { id } });
     if (!existing) {
       if (filePath) {
@@ -111,5 +134,70 @@ export class ProductService {
       throw new NotFoundError('Product not found');
     }
     await prisma.product.delete({ where: { id } });
+  }
+
+  static async createOrUpdateReview(
+    productId: string,
+    userId: string,
+    userName: string,
+    rating: number,
+    comment: string
+  ): Promise<FormattedProduct> {
+    const numericRating = Number(rating);
+    if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
+      throw new BadRequestError('Rating must be an integer between 1 and 5');
+    }
+    if (!comment || !comment.trim()) {
+      throw new BadRequestError('Review comment is required');
+    }
+
+    const updatedProduct = await prisma.$transaction(async (tx) => {
+      const product = await tx.product.findUnique({ where: { id: productId } });
+      if (!product) {
+        throw new NotFoundError('Product not found');
+      }
+
+      await tx.review.upsert({
+        where: {
+          uq_product_user_review: {
+            productId,
+            userId,
+          },
+        },
+        update: {
+          name: userName,
+          rating: numericRating,
+          comment: comment.trim(),
+        },
+        create: {
+          productId,
+          userId,
+          name: userName,
+          rating: numericRating,
+          comment: comment.trim(),
+        },
+      });
+
+      const stats = await tx.review.aggregate({
+        where: { productId },
+        _avg: { rating: true },
+        _count: { rating: true },
+      });
+
+      return tx.product.update({
+        where: { id: productId },
+        data: {
+          ratings: new Decimal(Number(stats._avg.rating || 0).toFixed(2)),
+          numReviews: stats._count.rating,
+        },
+        include: {
+          reviews: {
+            orderBy: { createdAt: 'desc' },
+          },
+        },
+      });
+    });
+
+    return this.formatProduct(updatedProduct);
   }
 }

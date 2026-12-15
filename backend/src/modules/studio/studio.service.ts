@@ -7,6 +7,7 @@ import {
   PrintType,
   LaminationType,
   User,
+  Prisma,
 } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
 import { prisma } from '../../database/prisma';
@@ -14,11 +15,27 @@ import { CreateStudioOrderDTO } from './studio.dto';
 import { DocumentService } from './document.service';
 import { BadRequestError, NotFoundError } from '../../utils/appError';
 
-export type PopulatedStudioOrder = StudioOrder & {
+export type PopulatedStudioOrder = Omit<StudioOrder, 'totalPrice' | 'serviceType' | 'status'> & {
   _id: string;
-  files: StudioOrderFile[];
-  photos: StudioOrderPhoto[];
+  serviceType: string;
+  status: string;
+  totalPrice: number;
+  files: Array<Omit<StudioOrderFile, 'size'> & { size: number }>;
+  photos: Array<Omit<StudioOrderPhoto, 'price'> & { price: number }>;
   user?: Pick<User, 'id' | 'name' | 'email'>;
+};
+
+const SERVICE_TYPE_MAP: Record<string, StudioServiceType> = {
+  'notes-printing': StudioServiceType.NOTES_PRINTING,
+  photocopy: StudioServiceType.PHOTOCOPY,
+  lamination: StudioServiceType.LAMINATION,
+  'photo-printing': StudioServiceType.PHOTO_PRINTING,
+  'digital-restoration': StudioServiceType.DIGITAL_RESTORATION,
+  'banner-poster': StudioServiceType.BANNER_POSTER,
+  'event-materials': StudioServiceType.EVENT_MATERIALS,
+  'invitation-card': StudioServiceType.INVITATION_CARD,
+  'custom-mug': StudioServiceType.CUSTOM_MUG,
+  'tshirt-printing': StudioServiceType.TSHIRT_PRINTING,
 };
 
 export class StudioService {
@@ -26,6 +43,21 @@ export class StudioService {
     return {
       ...order,
       _id: order.id,
+      serviceType: String(order.serviceType).toLowerCase().replace(/_/g, '-'),
+      status: String(order.status).toLowerCase(),
+      totalPrice: Number(order.totalPrice),
+      files: Array.isArray(order.files)
+        ? order.files.map((f: any) => ({
+            ...f,
+            size: Number(f.size || 0),
+          }))
+        : [],
+      photos: Array.isArray(order.photos)
+        ? order.photos.map((p: any) => ({
+            ...p,
+            price: Number(p.price || 0),
+          }))
+        : [],
     };
   }
 
@@ -46,11 +78,11 @@ export class StudioService {
       throw new BadRequestError('Invalid total price');
     }
 
-    let serviceTypeEnum: StudioServiceType = StudioServiceType.NOTES_PRINTING;
-    const rawService = String(dto.serviceType).toLowerCase();
-    if (rawService === 'photocopy') serviceTypeEnum = StudioServiceType.PHOTOCOPY;
-    else if (rawService === 'lamination') serviceTypeEnum = StudioServiceType.LAMINATION;
-    else if (rawService === 'photo-printing') serviceTypeEnum = StudioServiceType.PHOTO_PRINTING;
+    const rawService = String(dto.serviceType).toLowerCase().trim();
+    const serviceTypeEnum = SERVICE_TYPE_MAP[rawService];
+    if (!serviceTypeEnum) {
+      throw new BadRequestError(`Unsupported studio service type: ${dto.serviceType}`);
+    }
 
     let printTypeEnum: PrintType | null = null;
     if (dto.printType === 'bw') printTypeEnum = PrintType.BW;
@@ -61,7 +93,12 @@ export class StudioService {
     else if (dto.laminationType === 'matte') laminationTypeEnum = LaminationType.MATTE;
 
     const filesData = DocumentService.mapNotesFiles(dto.files);
-    const photosData = DocumentService.mapPhotoItems(dto.photos);
+    const photosData =
+      serviceTypeEnum === StudioServiceType.PHOTO_PRINTING
+        ? DocumentService.mapPhotoItems(dto.photos)
+        : Array.isArray(dto.photos) && dto.photos.length > 0
+        ? DocumentService.mapPhotoItems(dto.photos)
+        : [];
 
     const created = await prisma.studioOrder.create({
       data: {
@@ -69,9 +106,12 @@ export class StudioService {
         serviceType: serviceTypeEnum,
         printType: printTypeEnum,
         totalPages: Number(dto.totalPages) || 0,
-        quantity: Number(dto.quantity) || 0,
+        quantity: Number(dto.quantity) || 1,
         laminationType: laminationTypeEnum,
         totalPrice: new Decimal(parsedTotalPrice.toFixed(2)),
+        specifications: dto.specifications
+          ? (dto.specifications as Prisma.InputJsonValue)
+          : Prisma.JsonNull,
         status: StudioOrderStatus.PENDING,
         orderDateTime: new Date(),
         files: {
@@ -117,7 +157,7 @@ export class StudioService {
       take: 50,
     });
 
-    return orders.map(this.formatStudioOrder);
+    return orders.map((o) => this.formatStudioOrder(o));
   }
 
   static async getAllStudioOrders(): Promise<PopulatedStudioOrder[]> {
@@ -133,22 +173,53 @@ export class StudioService {
       take: 200,
     });
 
-    return orders.map(this.formatStudioOrder);
+    return orders.map((o) => this.formatStudioOrder(o));
   }
 
   static async getStudioOrderByIdForUser(
     id: string,
-    userId: string
+    userId: string,
+    isAdmin: boolean = false
   ): Promise<PopulatedStudioOrder | null> {
     const order = await prisma.studioOrder.findFirst({
-      where: { id, userId },
+      where: isAdmin ? { id } : { id, userId },
+      include: {
+        files: true,
+        photos: true,
+        user: {
+          select: { id: true, name: true, email: true },
+        },
+      },
+    });
+
+    return order ? this.formatStudioOrder(order) : null;
+  }
+
+  static async cancelStudioOrder(
+    id: string,
+    userId: string,
+    isAdmin: boolean
+  ): Promise<PopulatedStudioOrder> {
+    const existing = await prisma.studioOrder.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundError('Order not found');
+    }
+    if (!isAdmin && existing.userId !== userId) {
+      throw new BadRequestError('You are not authorized to cancel this order');
+    }
+    if (existing.status !== StudioOrderStatus.PENDING) {
+      throw new BadRequestError('Only pending studio orders can be cancelled');
+    }
+
+    const updated = await prisma.studioOrder.update({
+      where: { id },
+      data: { status: StudioOrderStatus.CANCELLED },
       include: {
         files: true,
         photos: true,
       },
     });
-
-    return order ? this.formatStudioOrder(order) : null;
+    return this.formatStudioOrder(updated);
   }
 
   static async updateStudioOrderStatus(
@@ -156,7 +227,7 @@ export class StudioService {
     statusStr: string
   ): Promise<PopulatedStudioOrder> {
     let statusEnum: StudioOrderStatus = StudioOrderStatus.PENDING;
-    const s = statusStr.toUpperCase();
+    const s = String(statusStr || '').toUpperCase();
     if (s === 'PROCESSING') statusEnum = StudioOrderStatus.PROCESSING;
     else if (s === 'COMPLETED') statusEnum = StudioOrderStatus.COMPLETED;
     else if (s === 'CANCELLED') statusEnum = StudioOrderStatus.CANCELLED;

@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { useAppSelector } from '../hooks/useAppSelector';
 import { useAppDispatch } from '../hooks/useAppDispatch';
 import { clearCart } from '../redux/cartSlice';
-import { PaymentOrderResponse } from '../types/api.types';
+import { PaymentOrderResponse, PaymentVerifyResponse } from '../types/api.types';
 
 interface ShippingAddressState {
   fullName: string;
@@ -14,6 +15,50 @@ interface ShippingAddressState {
   country: string;
 }
 
+interface RazorpayHandlerResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => {
+      open: () => void;
+      on: (event: string, cb: (response: any) => void) => void;
+    };
+  }
+}
+
+const loadRazorpayScript = (): Promise<boolean> => {
+  return new Promise((resolve) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(true));
+      existing.addEventListener('error', () => resolve(false));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+};
+
+export interface CreatedOrderSummary {
+  type: 'shop' | 'studio' | 'album';
+  id: string;
+  title: string;
+  totalAmount: number;
+  paymentMode: 'RAZORPAY' | 'COD';
+}
+
 const Checkout: React.FC = () => {
   const { user } = useAuth();
   const cartItems = useAppSelector((state) => state.cart.cartItems);
@@ -21,91 +66,236 @@ const Checkout: React.FC = () => {
   const navigate = useNavigate();
 
   const [address, setAddress] = useState<ShippingAddressState>({
-    fullName: '',
+    fullName: user?.name || '',
     street: '',
     city: '',
     postalCode: '',
-    country: '',
+    country: 'India',
   });
 
-  const [showQR, setShowQR] = useState<boolean>(false);
-  const [orderData, setOrderData] = useState<PaymentOrderResponse | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<'RAZORPAY' | 'COD'>('RAZORPAY');
   const [processing, setProcessing] = useState<boolean>(false);
+  const [error, setError] = useState<string>('');
 
-  const totalPrice = cartItems.reduce((acc, item) => acc + item.price * item.qty, 0);
+  const shopItems = cartItems.filter((i) => !i.itemType || i.itemType === 'product');
+  const studioItems = cartItems.filter((i) => i.itemType === 'studio' && i.studioPayload);
+  const albumItems = cartItems.filter((i) => i.itemType === 'album' && i.albumPayload);
 
-  const handlePayment = async () => {
-    setProcessing(true);
-    try {
-      const orderRes = await fetch('/api/payment/order', {
+  const totalPrice = cartItems.reduce((acc, item) => acc + Number(item.price) * item.qty, 0);
+
+  const persistAllCartOrders = async (paymentDetails: {
+    paymentId: string;
+    razorpayOrderId?: string;
+    razorpaySignature?: string;
+    mode: 'RAZORPAY' | 'COD';
+  }) => {
+    if (!user) return;
+    const createdOrders: CreatedOrderSummary[] = [];
+
+    // 1. Persist Shop Orders
+    if (shopItems.length > 0) {
+      const formattedShopItems = shopItems.map((item) => ({
+        productId: item.productId || item._id || '',
+        name: item.name,
+        price: Number(item.price),
+        qty: item.qty,
+        imageUrl: item.imageUrl,
+      }));
+
+      const res = await fetch('/api/orders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: totalPrice }),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          items: formattedShopItems,
+          address,
+          paymentId: paymentDetails.paymentId,
+          ...(paymentDetails.razorpayOrderId
+            ? {
+                razorpayOrderId: paymentDetails.razorpayOrderId,
+                razorpaySignature: paymentDetails.razorpaySignature,
+              }
+            : {}),
+        }),
       });
-      const data: PaymentOrderResponse = await orderRes.json();
-
-      if (orderRes.ok) {
-        setOrderData(data);
-        setShowQR(true);
-      } else {
-        alert('Payment initialization failed');
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.message || 'Shop order saving failed');
       }
-    } catch (error) {
-      console.error('Payment error:', error);
-      alert('Payment error');
-    } finally {
-      setProcessing(false);
+      createdOrders.push({
+        type: 'shop',
+        id: json._id || json.id,
+        title: `Shop Order (${shopItems.length} item${shopItems.length !== 1 ? 's' : ''})`,
+        totalAmount: Number(json.totalAmount || 0),
+        paymentMode: paymentDetails.mode,
+      });
     }
+
+    // 2. Persist Studio Service Orders
+    for (const sItem of studioItems) {
+      const res = await fetch('/api/orders/document', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify(sItem.studioPayload),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.message || `Failed to place studio order: ${sItem.name}`);
+      }
+      const orderObj = json.order || json;
+      createdOrders.push({
+        type: 'studio',
+        id: orderObj.id || orderObj._id,
+        title: sItem.name,
+        totalAmount: Number(orderObj.totalPrice || sItem.price),
+        paymentMode: paymentDetails.mode,
+      });
+    }
+
+    // 3. Persist Album Orders
+    for (const aItem of albumItems) {
+      const payload = aItem.albumPayload!;
+      const res = await fetch('/api/album-orders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          albumId: payload.albumId,
+          images: payload.images,
+          totalImages: payload.totalImages,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.message || `Failed to place album order: ${aItem.name}`);
+      }
+      const saved = json.data || json;
+      createdOrders.push({
+        type: 'album',
+        id: saved._id || saved.id,
+        title: aItem.name,
+        totalAmount: Number(saved.totalPrice || aItem.price),
+        paymentMode: paymentDetails.mode,
+      });
+    }
+
+    dispatch(clearCart());
+    toast.success('Order placed successfully!');
+    navigate('/ordersuccess', { state: { createdOrders } });
   };
 
-  const simulateQRScan = async () => {
-    if (!orderData || !user) return;
+  const handlePayment = async () => {
+    if (!user) return;
+    setError('');
     setProcessing(true);
+
     try {
-      const completeRes = await fetch(`/api/payment/complete/${orderData.id}`, {
+      if (cartItems.length === 0) {
+        setError('Your cart is empty');
+        setProcessing(false);
+        return;
+      }
+
+      if (paymentMethod === 'COD') {
+        await persistAllCartOrders({
+          paymentId: `COD_${Date.now()}`,
+          mode: 'COD',
+        });
+        return;
+      }
+
+      // Online Razorpay Flow
+      const scriptLoaded = await loadRazorpayScript();
+      if (!scriptLoaded || !window.Razorpay) {
+        throw new Error('Failed to load Razorpay Checkout SDK. Try Cash on Delivery or check connection.');
+      }
+
+      const orderRes = await fetch('/api/payment/order', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          amount: totalPrice,
+          ...(shopItems.length > 0 && studioItems.length === 0 && albumItems.length === 0
+            ? {
+                items: shopItems.map((i) => ({
+                  productId: i.productId || i._id || '',
+                  qty: i.qty,
+                })),
+              }
+            : {}),
+        }),
       });
 
-      if (completeRes.ok) {
-        const paymentData = await completeRes.json();
-
-        // Format order items with required productId
-        const formattedItems = cartItems.map((item) => ({
-          productId: item.productId || item._id || '',
-          name: item.name,
-          price: item.price,
-          qty: item.qty,
-          imageUrl: item.imageUrl,
-        }));
-
-        const saveOrderRes = await fetch('/api/orders', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${user.token}`,
-          },
-          body: JSON.stringify({
-            items: formattedItems,
-            totalAmount: totalPrice,
-            address,
-            paymentId: paymentData.payment_id,
-          }),
-        });
-
-        if (saveOrderRes.ok) {
-          dispatch(clearCart());
-          navigate('/ordersuccess');
-        } else {
-          alert('Order saving failed');
-        }
-      } else {
-        alert('Payment completion failed');
+      const orderData: PaymentOrderResponse & { message?: string } = await orderRes.json();
+      if (!orderRes.ok) {
+        throw new Error(orderData.message || 'Payment initialization failed');
       }
-    } catch (error) {
-      console.error('Payment completion error:', error);
-      alert('Payment error');
-    } finally {
+
+      const rzp = new window.Razorpay({
+        key: orderData.key_id,
+        amount: orderData.amount_paise,
+        currency: orderData.currency || 'INR',
+        name: 'StudioNest',
+        description: `Order Payment (${cartItems.length} item(s))`,
+        order_id: orderData.id,
+        prefill: {
+          name: address.fullName || user.name,
+          email: user.email,
+          contact: user.phone || '',
+        },
+        theme: { color: '#f97316' },
+        handler: async (rzpResponse: RazorpayHandlerResponse) => {
+          try {
+            setProcessing(true);
+            const verifyRes = await fetch('/api/payment/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${user.token}`,
+              },
+              body: JSON.stringify(rzpResponse),
+            });
+            const verifyData: PaymentVerifyResponse & { message?: string } = await verifyRes.json();
+            if (!verifyRes.ok || !verifyData.verified) {
+              throw new Error(verifyData.message || 'Payment verification failed');
+            }
+
+            await persistAllCartOrders({
+              paymentId: rzpResponse.razorpay_payment_id,
+              razorpayOrderId: rzpResponse.razorpay_order_id,
+              razorpaySignature: rzpResponse.razorpay_signature,
+              mode: 'RAZORPAY',
+            });
+          } catch (innerErr: any) {
+            setError(innerErr.message || 'Payment verification failed');
+          } finally {
+            setProcessing(false);
+          }
+        },
+        modal: {
+          ondismiss: () => setProcessing(false),
+        },
+      });
+
+      rzp.on('payment.failed', (failure: any) => {
+        setError(failure?.error?.description || 'Payment failed or cancelled');
+        setProcessing(false);
+      });
+
+      rzp.open();
+    } catch (err: any) {
+      console.error('Checkout error:', err);
+      setError(err.message || 'Checkout error');
       setProcessing(false);
     }
   };
@@ -113,69 +303,34 @@ const Checkout: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
-      alert('Please login first');
+      toast.error('Please login first');
       navigate('/login');
       return;
     }
     handlePayment();
   };
 
-  if (showQR && orderData) {
-    return (
-      <div className="checkout-container">
-        <h2>Scan QR Code to Pay</h2>
-        <div className="qr-payment-container">
-          <div className="qr-code-section">
-            <img
-              src={orderData.qr_code_url}
-              alt="Payment QR Code"
-              style={{
-                width: '200px',
-                height: '200px',
-                border: '2px solid #ddd',
-                borderRadius: '8px',
-              }}
-            />
-            <p>Scan this QR code with any UPI app</p>
-          </div>
-          <div className="payment-details">
-            <h3>Payment Details</h3>
-            <p>
-              <strong>Order ID:</strong> {orderData.id}
-            </p>
-            <p>
-              <strong>Amount:</strong> ₹{orderData.amount}
-            </p>
-            <p>
-              <strong>Status:</strong> {orderData.status}
-            </p>
-            <button
-              onClick={simulateQRScan}
-              className="btn"
-              disabled={processing}
-              style={{ marginTop: '20px' }}
-            >
-              {processing ? 'Processing...' : 'Simulate QR Scan (Complete Payment)'}
-            </button>
-            <button
-              onClick={() => setShowQR(false)}
-              className="btn"
-              style={{ marginTop: '10px', backgroundColor: '#6c757d', marginLeft: '10px' }}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="checkout-container">
-      <h2>Checkout</h2>
-      <div className="checkout-content">
-        <form onSubmit={handleSubmit} className="shipping-form">
-          <h3>Shipping Address</h3>
+    <div className="checkout-container" style={{ maxWidth: '1050px', margin: '30px auto', padding: '20px' }}>
+      <h2 style={{ color: '#f97316', marginBottom: '20px' }}>Flipkart-Style Express Checkout</h2>
+      {error && (
+        <div
+          style={{
+            background: 'rgba(239, 68, 68, 0.12)',
+            border: '1px solid #ef4444',
+            color: '#fca5a5',
+            padding: '12px',
+            borderRadius: '8px',
+            marginBottom: '16px',
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '24px' }}>
+        <form onSubmit={handleSubmit} className="shipping-form" style={{ background: '#18181b', padding: '24px', borderRadius: '12px' }}>
+          <h3 style={{ color: '#fff', marginBottom: '14px' }}>1. Delivery / Billing Address</h3>
           <input
             type="text"
             placeholder="Full Name"
@@ -185,7 +340,7 @@ const Checkout: React.FC = () => {
           />
           <input
             type="text"
-            placeholder="Street"
+            placeholder="House No, Building, Street"
             required
             value={address.street}
             onChange={(e) => setAddress({ ...address, street: e.target.value })}
@@ -199,7 +354,7 @@ const Checkout: React.FC = () => {
           />
           <input
             type="text"
-            placeholder="Postal Code"
+            placeholder="Postal / PIN Code"
             required
             value={address.postalCode}
             onChange={(e) => setAddress({ ...address, postalCode: e.target.value })}
@@ -211,13 +366,111 @@ const Checkout: React.FC = () => {
             value={address.country}
             onChange={(e) => setAddress({ ...address, country: e.target.value })}
           />
-          <div className="checkout-summary">
-            <h4>Total to Pay: ₹{totalPrice.toFixed(2)}</h4>
-            <button type="submit" className="btn" disabled={processing}>
-              {processing ? 'Processing...' : 'Pay Now'}
-            </button>
+
+          <h3 style={{ color: '#fff', margin: '20px 0 12px' }}>2. Payment Method</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px' }}>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px',
+                padding: '12px',
+                borderRadius: '8px',
+                border: paymentMethod === 'RAZORPAY' ? '1px solid #f97316' : '1px solid #27272a',
+                background: '#09090b',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="radio"
+                name="paymentMethod"
+                checked={paymentMethod === 'RAZORPAY'}
+                onChange={() => setPaymentMethod('RAZORPAY')}
+              />
+              <div>
+                <strong style={{ color: '#fff' }}>Pay Online via Razorpay</strong>
+                <div style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>UPI, Debit/Credit Card, NetBanking (HMAC Verified)</div>
+              </div>
+            </label>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px',
+                padding: '12px',
+                borderRadius: '8px',
+                border: paymentMethod === 'COD' ? '1px solid #f97316' : '1px solid #27272a',
+                background: '#09090b',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="radio"
+                name="paymentMethod"
+                checked={paymentMethod === 'COD'}
+                onChange={() => setPaymentMethod('COD')}
+              />
+              <div>
+                <strong style={{ color: '#fff' }}>Cash on Delivery / Pay at Studio Pickup</strong>
+                <div style={{ fontSize: '0.8rem', color: '#a1a1aa' }}>Pay when your order arrives or at studio desk</div>
+              </div>
+            </label>
           </div>
+
+          <button type="submit" className="btn" style={{ width: '100%' }} disabled={processing || cartItems.length === 0}>
+            {processing
+              ? 'Processing Order...'
+              : paymentMethod === 'RAZORPAY'
+              ? `Pay ₹${totalPrice.toFixed(2)} via Razorpay`
+              : `Confirm COD Order (₹${totalPrice.toFixed(2)})`}
+          </button>
         </form>
+
+        <div style={{ background: '#18181b', padding: '24px', borderRadius: '12px', height: 'fit-content' }}>
+          <h3 style={{ color: '#fff', marginBottom: '16px' }}>3. Order Summary ({cartItems.length} item{cartItems.length !== 1 ? 's' : ''})</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '20px' }}>
+            {cartItems.map((item) => (
+              <div
+                key={item.productId}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  borderBottom: '1px solid #27272a',
+                  paddingBottom: '10px',
+                  gap: '10px',
+                }}
+              >
+                <div>
+                  <div style={{ color: '#fff', fontWeight: 600 }}>{item.name}</div>
+                  {item.detailsText && (
+                    <div style={{ color: '#a1a1aa', fontSize: '0.8rem' }}>{item.detailsText}</div>
+                  )}
+                  <div style={{ color: '#71717a', fontSize: '0.8rem' }}>Qty: {item.qty}</div>
+                </div>
+                <strong style={{ color: '#10b981' }}>₹{(Number(item.price) * item.qty).toFixed(2)}</strong>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#a1a1aa', marginBottom: '8px' }}>
+            <span>Delivery Charges</span>
+            <span style={{ color: '#10b981' }}>FREE</span>
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              fontSize: '1.25rem',
+              fontWeight: 'bold',
+              color: '#fff',
+              borderTop: '1px solid #27272a',
+              paddingTop: '12px',
+            }}
+          >
+            <span>Total Payable</span>
+            <span style={{ color: '#f97316' }}>₹{totalPrice.toFixed(2)}</span>
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -1,34 +1,30 @@
 export interface CreatePaymentOrderDTO {
-  amount: number;
+  amount?: number;
+  items?: Array<{ productId: string; qty: number }>;
 }
 
 export interface PaymentOrderResponseDTO {
   id: string;
   amount: number;
+  amount_paise: number;
   currency: string;
-  qr_code_url: string;
+  key_id: string;
   status: string;
   created_at: string;
 }
 
 export interface VerifyPaymentDTO {
-  orderId: string;
-  amount?: number;
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
 }
 
 export interface VerifyPaymentResponseDTO {
   message: string;
+  verified: boolean;
   payment_id: string;
   order_id: string;
-  status: string;
-  amount: number;
-  paid_at: string;
-}
-
-export interface CompletePaymentResponseDTO {
-  message: string;
-  payment_id: string;
-  order_id: string;
+  razorpay_signature: string;
   status: string;
   paid_at: string;
 }

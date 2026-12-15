@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 
 interface EditProductFormData {
@@ -74,11 +75,11 @@ const EditProduct: React.FC = () => {
         body: data,
       });
       if (res.ok) {
-        alert('Product updated successfully!');
+        toast.success('Product updated successfully!');
         navigate('/admin/products');
       } else {
         const err = await res.json().catch(() => ({}));
-        alert(err.message || 'Error updating product');
+        toast.error(err.message || 'Error updating product');
       }
     } catch (error) {
       console.error('Error submitting product update:', error);

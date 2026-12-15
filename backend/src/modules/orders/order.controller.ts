@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { Role } from '@prisma/client';
 import { OrderService } from './order.service';
 import { BadRequestError } from '../../utils/appError';
 
@@ -30,6 +31,40 @@ export class OrderController {
 
       const orders = await OrderService.getMyOrders(req.user._id.toString());
       res.status(200).json(orders);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getOrderById(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new BadRequestError('User not authenticated');
+      }
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const order = await OrderService.getOrderById(
+        id,
+        req.user._id.toString(),
+        req.user.role === Role.ADMIN
+      );
+      res.status(200).json(order);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async cancelOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new BadRequestError('User not authenticated');
+      }
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const order = await OrderService.cancelOrder(
+        id,
+        req.user._id.toString(),
+        req.user.role === Role.ADMIN
+      );
+      res.status(200).json(order);
     } catch (error) {
       next(error);
     }

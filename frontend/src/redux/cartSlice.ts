@@ -1,13 +1,39 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 
+export interface StudioCartPayload {
+  serviceType: string;
+  printType?: 'bw' | 'color';
+  totalPages?: number;
+  quantity?: number;
+  laminationType?: 'glossy' | 'matte';
+  totalPrice: number;
+  files?: any[];
+  photos?: any[];
+  specifications?: Record<string, any>;
+}
+
+export interface AlbumCartPayload {
+  albumId: string;
+  albumName: string;
+  images: string[];
+  totalImages: number;
+  sheets: number;
+  pricePerSheet: number;
+  totalPrice: number;
+}
+
 export interface CartItemState {
   productId: string;
   _id?: string;
+  itemType?: 'product' | 'studio' | 'album';
   name: string;
   price: number;
   qty: number;
   stock?: number;
   imageUrl?: string;
+  detailsText?: string;
+  studioPayload?: StudioCartPayload;
+  albumPayload?: AlbumCartPayload;
 }
 
 export interface CartState {
@@ -32,7 +58,10 @@ const cartSlice = createSlice({
   initialState,
   reducers: {
     addToCart: (state, action: PayloadAction<CartItemState>) => {
-      const item = action.payload;
+      const item: CartItemState = {
+        ...action.payload,
+        itemType: action.payload.itemType || 'product',
+      };
       const targetId = item.productId || item._id;
       const existIndex = state.cartItems.findIndex(
         (x) => (x.productId || x._id) === targetId

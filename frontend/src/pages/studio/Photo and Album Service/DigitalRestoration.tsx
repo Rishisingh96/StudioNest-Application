@@ -1,39 +1,22 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
-import '../../../styles/studio.css';
+import CustomStudioOrderForm from '../../../components/CustomStudioOrderForm';
 
-const DigitalRestoration: React.FC = () => {
-  const navigate = useNavigate();
-
-  return (
-    <div className="service-detail-container">
-      <div className="service-detail-header">
-        <button className="back-button" onClick={() => navigate('/studio/photo-album')}>
-          ← Back to Photo & Album Services
-        </button>
-        <div className="service-detail-info">
-          <div className="service-detail-icon">
-            <span className="icon-emoji">✨</span>
-          </div>
-          <div>
-            <h1 className="service-detail-title">Digital Photo Restoration</h1>
-            <p className="service-detail-description">
-              Restore, colorize, and enhance old, damaged, or faded photographs.
-            </p>
-          </div>
-        </div>
-      </div>
-      <div className="notes-printing-container" style={{ textAlign: 'center', padding: '50px 20px' }}>
-        <h3 style={{ marginBottom: '15px' }}>Coming Soon!</h3>
-        <p style={{ color: '#a1a1aa', maxWidth: '500px', margin: '0 auto 25px auto' }}>
-          Our AI and manual digital photo restoration studio is currently being upgraded. Please check back soon or visit our store.
-        </p>
-        <button onClick={() => navigate('/studio')} className="btn">
-          Explore Other Services
-        </button>
-      </div>
-    </div>
-  );
-};
+const DigitalRestoration: React.FC = () => (
+  <CustomStudioOrderForm
+    serviceType="digital-restoration"
+    backPath="/studio/photo-album"
+    backLabel="Back to Photo & Album Services"
+    icon="✨"
+    title="Digital Photo Restoration"
+    description="Restore, colorize, and enhance old, damaged, or faded photographs."
+    variantLabel="Restoration Package"
+    variants={[
+      { label: 'Minor Scratch & Dust Cleanup', unitPrice: 249 },
+      { label: 'Full Torn Photo Restoration', unitPrice: 499 },
+      { label: 'Colorization + High-Res Print Ready', unitPrice: 799 },
+    ]}
+    notesPlaceholder="Describe damage areas, preferred background/colorization tones, and print size..."
+  />
+);
 
 export default DigitalRestoration;

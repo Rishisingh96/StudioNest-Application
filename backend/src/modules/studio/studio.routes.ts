@@ -12,6 +12,7 @@ router.post('/', protect, handleFileData, StudioController.createDocumentOrder);
 router.get('/', protect, StudioController.getDocumentOrders);
 router.get('/admin', protect, admin, StudioController.getAllDocumentOrders);
 router.get('/:id', protect, StudioController.getDocumentOrder);
+router.put('/:id/cancel', protect, StudioController.cancelDocumentOrder);
 router.put('/:id/status', protect, admin, StudioController.updateOrderStatus);
 
 export default router;
