@@ -1,5 +1,15 @@
 # StudioNest — E-Commerce, Custom Printing & Photo Studio Platform
 
+<p align="center">
+  <a href="https://studionest-application.vercel.app"><img src="https://img.shields.io/badge/Live_Demo-Vercel-000?style=for-the-badge&logo=vercel" /></a>
+  <a href="https://studionest-api.onrender.com/api/products"><img src="https://img.shields.io/badge/API-Render-46E3B7?style=for-the-badge&logo=render&logoColor=black" /></a>
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" />
+  <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" />
+  <img src="https://img.shields.io/badge/Prisma-2D3748?style=for-the-badge&logo=prisma&logoColor=white" />
+</p>
+
+**Live demo:** https://studionest-application.vercel.app (the free Render API may take ~50 seconds to wake up on first request).
+
 StudioNest is a full-stack **TypeScript** e-commerce and multi-service printing/photo studio platform built with **React 18**, **Redux Toolkit**, **Express 5**, **PostgreSQL**, and **Prisma ORM**.
 
 ---
